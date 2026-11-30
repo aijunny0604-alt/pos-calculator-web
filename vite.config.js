@@ -21,6 +21,10 @@ export default defineConfig({
     chunkSizeWarningLimit: 800,
     rollupOptions: {
       output: {
+        // Tesseract의 모델 요청 파일명은 eng.traineddata.gz로 고정되어 있다.
+        assetFileNames: (asset) => asset.names.includes('eng.traineddata.gz')
+          ? 'assets/ocr-data-1.0.0/[name][extname]'
+          : 'assets/[name]-[hash][extname]',
         manualChunks: {
           // 결제 관리 전용 (지연 로드 대상)
           'exceljs': ['exceljs'],

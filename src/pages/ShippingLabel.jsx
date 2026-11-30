@@ -1,4 +1,5 @@
 import MotionBackdrop from '@/components/ui/MotionBackdrop';
+import LogenScanControl from '@/components/LogenScanControl';
 import ExchangeOrderBadge from '@/components/ExchangeOrderBadge';
 import { exchangeOrderOrigins } from '@/lib/orderReturns';
 import { useState, useEffect, useCallback, useMemo, useId } from 'react';
@@ -35,10 +36,12 @@ const getOrderNaverPoid = (order) => {
 function NaverDispatchPanel({ providerOrderId, showToast }) {
   const [company, setCompany] = useState(DEFAULT_COURIER_CODE);
   const [tracking, setTracking] = useState('');
+  const [scanPending, setScanPending] = useState(false);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
 
   const submit = async () => {
+    if (scanPending || busy) return;
     const t = (tracking || '').trim();
     if (!t) { showToast?.('송장번호를 입력해주세요', 'error'); return; }
     setBusy(true);
@@ -84,19 +87,31 @@ function NaverDispatchPanel({ providerOrderId, showToast }) {
           <Check className="w-4 h-4" /> 네이버 발송 대기열 등록됨 — 60초 내 연동
         </div>
       ) : (
-        <div className="flex items-center gap-2">
-          <select value={company} onChange={(e) => setCompany(e.target.value)}
-            className="px-2 py-1.5 border rounded-lg text-sm focus:outline-none bg-[var(--background)] border-[var(--border)]">
-            {NAVER_COURIERS.map((c) => <option key={c.code} value={c.code}>{c.name}</option>)}
-          </select>
-          <input type="text" value={tracking} onChange={(e) => setTracking(e.target.value)}
-            placeholder="송장번호" inputMode="numeric"
-            className="flex-1 min-w-0 px-2 py-1.5 border rounded-lg text-sm focus:outline-none bg-[var(--background)] border-[var(--border)]" />
-          <button onClick={submit} disabled={busy}
-            className="px-3 py-1.5 rounded-lg text-sm font-bold flex-shrink-0 disabled:opacity-50"
-            style={{ background: '#03c75a', color: 'white' }}>
-            {busy ? '등록 중…' : '네이버 발송'}
-          </button>
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <select value={company} onChange={(e) => setCompany(e.target.value)}
+              className="px-2 py-1.5 border rounded-lg text-sm focus:outline-none bg-[var(--background)] border-[var(--border)]">
+              {NAVER_COURIERS.map((c) => <option key={c.code} value={c.code}>{c.name}</option>)}
+            </select>
+            <input type="text" value={tracking} onChange={(e) => setTracking(e.target.value)}
+              placeholder="송장번호" inputMode="numeric"
+              className="flex-1 min-w-0 px-2 py-1.5 border rounded-lg text-sm focus:outline-none bg-[var(--background)] border-[var(--border)]" />
+            <button onClick={submit} disabled={busy || scanPending}
+              className="px-3 py-1.5 rounded-lg text-sm font-bold flex-shrink-0 disabled:opacity-50"
+              style={{ background: '#03c75a', color: 'white' }}>
+              {busy ? '등록 중…' : '네이버 발송'}
+            </button>
+          </div>
+          <LogenScanControl
+            key={providerOrderId}
+            onPendingChange={setScanPending}
+            disabled={busy}
+            onAttach={(number) => {
+              setCompany(DEFAULT_COURIER_CODE);
+              setTracking(number);
+              return true;
+            }}
+          />
         </div>
       )}
     </div>

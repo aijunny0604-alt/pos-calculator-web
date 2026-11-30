@@ -18,6 +18,7 @@ import StatementReconcile from '@/components/StatementReconcile';
 import useManualPaid, { PAYMENT_METHODS, METHOD_MAP } from '@/hooks/useManualPaid';
 import useCountUp from '@/hooks/useCountUp';
 import { supabase, supabaseClient } from '@/lib/supabase';
+import LogenScanControl from '@/components/LogenScanControl';
 import { classifyOrderChannel, extractNaverBuyer, getNaverDispatchOrderId } from '@/lib/channelClassifier';
 import { NAVER_COURIERS, DEFAULT_COURIER_CODE } from '@/lib/naverCouriers';
 import { loadVisitPickupOrderIds } from '@/lib/storePickupIndicator';
@@ -80,16 +81,18 @@ export default function OrderHistory({
   const [naverDispatchModal, setNaverDispatchModal] = useState(null);
   const [naverDispatchCompany, setNaverDispatchCompany] = useState(DEFAULT_COURIER_CODE);
   const [naverDispatchTracking, setNaverDispatchTracking] = useState('');
+  const [naverDispatchScanPending, setNaverDispatchScanPending] = useState(false);
   const [naverDispatching, setNaverDispatching] = useState(false);
 
   const openNaverDispatch = (order) => {
     setNaverDispatchModal(order);
     setNaverDispatchCompany('CJGLS');
     setNaverDispatchTracking('');
+    setNaverDispatchScanPending(false);
   };
 
   const submitNaverDispatch = async () => {
-    if (!naverDispatchModal || !naverDispatchTracking.trim()) return;
+    if (!naverDispatchModal || naverDispatching || naverDispatchScanPending || !naverDispatchTracking.trim()) return;
     setNaverDispatching(true);
     try {
       const order = naverDispatchModal;
@@ -1894,11 +1897,23 @@ export default function OrderHistory({
               placeholder="예: 1234-5678-9012" autoFocus
               className="w-full px-3 py-2 rounded-lg border text-sm mb-4 font-mono"
               style={{ background: 'var(--background)', borderColor: 'var(--border)', color: 'var(--foreground)' }} />
+            <div className="mb-3">
+              <LogenScanControl
+                key={naverDispatchModal.id}
+                onPendingChange={setNaverDispatchScanPending}
+                disabled={naverDispatching}
+                onAttach={(number) => {
+                  setNaverDispatchCompany(DEFAULT_COURIER_CODE);
+                  setNaverDispatchTracking(number);
+                  return true;
+                }}
+              />
+            </div>
             <div className="text-[11px] opacity-60 mb-4 leading-snug">
               💡 등록 시 60초 내 매장 PC sync.js 가 네이버 관리자 페이지에 자동 전달. 발주확인 안 됐으면 자동으로 같이 처리.
             </div>
             <div className="flex gap-2">
-              <button onClick={submitNaverDispatch} disabled={!naverDispatchTracking.trim() || naverDispatching}
+              <button onClick={submitNaverDispatch} disabled={!naverDispatchTracking.trim() || naverDispatching || naverDispatchScanPending}
                 className="flex-1 py-2.5 rounded-lg font-semibold disabled:opacity-40"
                 style={{ background: '#03c75a', color: 'white' }}>
                 <CheckCircle2 className="w-4 h-4 inline mr-1" />

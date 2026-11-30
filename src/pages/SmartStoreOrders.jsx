@@ -6,7 +6,7 @@ import MotionBackdrop from '@/components/ui/MotionBackdrop';
 // - Mock 데이터 주입 (Phase 1 — API 키 받기 전 테스트용)
 
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
-import { ShoppingBag, RefreshCw, Search, Check, X, AlertTriangle, Package, ArrowRight, Bell, BellOff, FlaskConical, ClipboardCheck, Truck, ExternalLink, Printer, Menu, Ban, Copy, Maximize2, Minimize2, Store, Clock, List, LayoutGrid, PanelsTopLeft } from 'lucide-react';
+import { Camera, ShoppingBag, RefreshCw, Search, Check, X, AlertTriangle, Package, ArrowRight, Bell, BellOff, FlaskConical, ClipboardCheck, Truck, ExternalLink, Printer, Menu, Ban, Copy, Maximize2, Minimize2, Store, Clock, List, LayoutGrid, PanelsTopLeft } from 'lucide-react';
 import { supabase, supabaseClient } from '@/lib/supabase';
 import { validPackingBadge } from '@/lib/orderPacking';
 import { playAlertSound, isStoreAlertSoundOn, setStoreAlertSound } from '@/components/StoreOrderAlerts';
@@ -23,6 +23,8 @@ import StoreSoldOutAlerts, { useStoreSoldOutAlerts } from '@/components/StoreSol
 import StoreFinance from '@/components/StoreFinance';
 import StoreSales from '@/components/StoreSales';
 import ViewportModal from '@/components/ui/ViewportModal';
+import LogenScanControl from '@/components/LogenScanControl';
+import { normalizeLogenTracking } from '@/lib/logenTracking';
 import { storeRefreshInterval } from '@/lib/storeOrderView';
 import { mergePosChange } from '@/lib/posRealtime';
 import { orderPaymentTotal } from '@/lib/storeOrderAmount';
@@ -604,6 +606,10 @@ export default function SmartStoreOrders({
   const [selectedOrderIds, setSelectedOrderIds] = useState(() => new Set());
   const [modalFullscreen, setModalFullscreen] = useState(false); // 주문 상세 모달 전체화면 토글
   const [bulkDispatchOpen, setBulkDispatchOpen] = useState(false);
+  const [bulkScanPending, setBulkScanPending] = useState(false);
+  const [bulkPhotoShortcut, setBulkPhotoShortcut] = useState(false);
+  const [bulkDispatching, setBulkDispatching] = useState(false);
+  const bulkDispatchLock = useRef(false);
   const [bulkConvertOpen, setBulkConvertOpen] = useState(false); // 일괄 내부주문 전환 모달
   const [bulkDispatchCompany, setBulkDispatchCompany] = useState(DEFAULT_COURIER_CODE); // 기본(전체 적용용) — 로젠택배
   const [bulkTrackingMap, setBulkTrackingMap] = useState({}); // { orderId: 'tracking' }
@@ -621,6 +627,7 @@ export default function SmartStoreOrders({
   const CANCEL_PRESETS = ['상품 품절', '구매자 요청', '배송 지연', '가격 오류', '기타'];
   const [dispatchCompany, setDispatchCompany] = useState(DEFAULT_COURIER_CODE);
   const [dispatchTracking, setDispatchTracking] = useState('');
+  const [dispatchScanPending, setDispatchScanPending] = useState(false);
 
   const reloadVersion = useRef(0);
   const reloadInFlight = useRef(0);
@@ -1041,6 +1048,7 @@ export default function SmartStoreOrders({
     // 발송할 때마다 드롭다운을 매번 바꿔야 했다 (2026-07-22)
     setDispatchCompany(DEFAULT_COURIER_CODE);
     setDispatchTracking('');
+    setDispatchScanPending(false);
   };
 
   // 🏬 방문수령 처리 — 송장번호 없이 네이버에 deliveryMethod=VISIT_RECEIPT 로 발송처리.
@@ -1079,7 +1087,7 @@ export default function SmartStoreOrders({
   const submitDispatch = async () => {
     try {
     // 큐 방식 전환 — 매장 PC sync.js 가 네이버 dispatch API 호출 (IP 화이트리스트 우회)
-    if (!dispatchModalOrder || !dispatchTracking.trim()) return;
+    if (!dispatchModalOrder || dispatchScanPending || !dispatchTracking.trim()) return;
     const company = DELIVERY_COMPANIES.find((c) => c.code === dispatchCompany);
     const order = dispatchModalOrder;
     // Codex Major E fix: 발주확인 안 되어 있으면 confirm 큐도 같이 등록
@@ -1196,85 +1204,100 @@ export default function SmartStoreOrders({
     const ok = await copyToClipboard(text);
     showToast?.(ok ? `📋 ${targets.length}건 전체 복사됨 — 카톡에 붙여넣기!` : '복사 실패', ok ? 'success' : 'error');
   };
-  const openBulkDispatch = () => {
-    if (selectedOrderIds.size === 0) {
-      showToast?.('선택된 주문이 없어요', 'error');
-      return;
-    }
-    // 선택된 주문 중 이미 발송완료 제외
-    const eligible = filtered.filter((o) => selectedOrderIds.has(o.id) && isStoreAwaitingDispatch(o, itemsByOrder[o.id] || []));
+  const canScanDispatch = (order) => {
+    const items = itemsByOrder[order.id] || [];
+    return order.provider === 'naver' && isStoreAwaitingDispatch(order, items)
+      && !isVisitReceiptOrder(order, items)
+      && (!order.needs_naver_dispatch || !!order.naver_dispatch_error);
+  };
+  const openBulkDispatch = (photoShortcut = false) => {
+    const eligible = photoShortcut
+      ? filtered.filter(canScanDispatch)
+      : filtered.filter((order) => selectedOrderIds.has(order.id) && isStoreAwaitingDispatch(order, itemsByOrder[order.id] || []));
     if (eligible.length === 0) {
-      showToast?.('발송 가능한 주문이 없어요 (이미 발송완료/취소)', 'error');
+      showToast?.(photoShortcut ? '조회된 주문 중 송장을 등록할 수 있는 택배 주문이 없습니다.' : '발송 가능한 주문이 없어요 (이미 발송완료/취소)', 'error');
       return;
     }
-    // 기존 송장 prefill (재오픈 시)
-    const next = {};
-    eligible.forEach((o) => { if (bulkTrackingMap[o.id]) next[o.id] = bulkTrackingMap[o.id]; });
-    setBulkTrackingMap(next);
+    if (photoShortcut) setSelectedOrderIds(new Set(eligible.map((order) => order.id)));
+    setBulkTrackingMap(Object.fromEntries(eligible.filter((order) => bulkTrackingMap[order.id]).map((order) => [order.id, bulkTrackingMap[order.id]])));
+    setBulkPhotoShortcut(photoShortcut);
+    setBulkScanPending(false);
     setBulkDispatchOpen(true);
   };
   const submitBulkDispatch = async () => {
+    if (bulkScanPending || bulkDispatchLock.current) return;
     const eligible = filtered.filter((o) => selectedOrderIds.has(o.id) && isStoreAwaitingDispatch(o, itemsByOrder[o.id] || []));
     const ready = eligible.filter((o) => (bulkTrackingMap[o.id] || '').trim().length > 0);
     if (ready.length === 0) {
       showToast?.('송장번호를 1건 이상 입력해주세요', 'error');
       return;
     }
-    // M1 fix: 부분 실패 시 실패 주문만 selection+tracking 유지하여 재시도 쉽게
-    let success = 0;
-    const failedOrders = [];
-    const successIds = [];
-    for (const order of ready) {
-      const tracking = bulkTrackingMap[order.id].trim();
-      // 주문별 개별 택배사 (없으면 전체 기본)
-      const code = bulkCompanyMap[order.id] || bulkDispatchCompany;
-      const company = DELIVERY_COMPANIES.find((c) => c.code === code);
-      const needsConfirm = !order.naver_confirm_succeeded_at;
-      const patch = {
-        needs_naver_dispatch: true,
-        naver_dispatch_company_code: code,
-        naver_dispatch_company_name: company?.name || code,
-        naver_dispatch_tracking: tracking,
-        naver_dispatch_error: null,
-      naver_dispatch_retry_count: 0,
-        naver_dispatch_next_retry_at: null,
-      };
-      if (needsConfirm) {
-        patch.needs_naver_confirm = true;
-        patch.naver_confirm_retry_count = 0;
-        patch.naver_confirm_next_retry_at = null;
+    bulkDispatchLock.current = true;
+    setBulkDispatching(true);
+    try {
+      // 부분 실패 시 입력을 보존해 재시도할 수 있게 한다.
+      let success = 0;
+      const failedOrders = [];
+      for (const order of ready) {
+        const tracking = bulkTrackingMap[order.id].trim();
+        // 주문별 개별 택배사 (없으면 전체 기본)
+        const code = bulkCompanyMap[order.id] || bulkDispatchCompany;
+        const company = DELIVERY_COMPANIES.find((c) => c.code === code);
+        const needsConfirm = !order.naver_confirm_succeeded_at;
+        const patch = {
+          needs_naver_dispatch: true,
+          naver_dispatch_company_code: code,
+          naver_dispatch_company_name: company?.name || code,
+          naver_dispatch_tracking: tracking,
+          naver_dispatch_error: null,
+        naver_dispatch_retry_count: 0,
+          naver_dispatch_next_retry_at: null,
+        };
+        if (needsConfirm) {
+          patch.needs_naver_confirm = true;
+          patch.naver_confirm_retry_count = 0;
+          patch.naver_confirm_next_retry_at = null;
+        }
+        try {
+          const updated = await supabase.updateExternalOrder(order.id, patch);
+          if (!updated) { failedOrders.push(order); continue; }
+          success++;
+          window.dispatchEvent(new CustomEvent('external-orders-changed', { detail: { eventType: 'UPDATE', new: updated } }));
+        } catch {
+          failedOrders.push(order);
+        }
       }
-      const ok = await supabase.updateExternalOrder(order.id, patch);
-      if (ok) { success++; successIds.push(order.id); window.dispatchEvent(new CustomEvent('external-orders-changed', { detail: { eventType: 'UPDATE', new: ok } })); }
-      else failedOrders.push(order);
+      if (failedOrders.length > 0) {
+        // 실패 주문만 selection 유지 + tracking 보존, 모달은 열어둠 → 사용자가 즉시 재시도 가능
+        setSelectedOrderIds(new Set(failedOrders.map((o) => o.id)));
+        const failedIds = new Set(failedOrders.map((o) => o.id));
+        setBulkTrackingMap((prev) => {
+          const next = {};
+          for (const o of failedOrders) if (prev[o.id]) next[o.id] = prev[o.id];
+          return next;
+        });
+        // 개별 택배사도 실패분만 보존 (재시도 시 선택 유지)
+        setBulkCompanyMap((prev) => {
+          const next = {};
+          for (const id of failedIds) if (prev[id]) next[id] = prev[id];
+          return next;
+        });
+        const names = failedOrders.slice(0, 3).map((o) => o.buyer_name || `#${o.provider_order_id}`).join(', ');
+        const suffix = failedOrders.length > 3 ? ` 외 ${failedOrders.length - 3}건` : '';
+        showToast?.(
+          `일괄 발송 ${success}건 성공 / ${failedOrders.length}건 실패: ${names}${suffix} — 모달 유지, 재시도 가능`,
+          'error'
+        );
+      } else {
+        showToast?.(`일괄 발송 ${success}건 대기열 등록 — 네이버 응답 후 상태 갱신`, 'success');
+        setBulkDispatchOpen(false);
+        clearSelection();
+      }
+      reload();
+    } finally {
+      bulkDispatchLock.current = false;
+      setBulkDispatching(false);
     }
-    if (failedOrders.length > 0) {
-      // 실패 주문만 selection 유지 + tracking 보존, 모달은 열어둠 → 사용자가 즉시 재시도 가능
-      setSelectedOrderIds(new Set(failedOrders.map((o) => o.id)));
-      const failedIds = new Set(failedOrders.map((o) => o.id));
-      setBulkTrackingMap((prev) => {
-        const next = {};
-        for (const o of failedOrders) if (prev[o.id]) next[o.id] = prev[o.id];
-        return next;
-      });
-      // 개별 택배사도 실패분만 보존 (재시도 시 선택 유지)
-      setBulkCompanyMap((prev) => {
-        const next = {};
-        for (const id of failedIds) if (prev[id]) next[id] = prev[id];
-        return next;
-      });
-      const names = failedOrders.slice(0, 3).map((o) => o.buyer_name || `#${o.provider_order_id}`).join(', ');
-      const suffix = failedOrders.length > 3 ? ` 외 ${failedOrders.length - 3}건` : '';
-      showToast?.(
-        `일괄 발송 ${success}건 성공 / ${failedOrders.length}건 실패: ${names}${suffix} — 모달 유지, 재시도 가능`,
-        'error'
-      );
-    } else {
-      showToast?.(`일괄 발송 ${success}건 대기열 등록 — 네이버 응답 후 상태 갱신`, 'success');
-      setBulkDispatchOpen(false);
-      clearSelection();
-    }
-    reload();
   };
 
   // 내부 주문으로 전환 — 네이버 스토어 주문은 "엠파츠" 거래처로 통합
@@ -1810,8 +1833,14 @@ export default function SmartStoreOrders({
           {filteredSummary.unpaid > 0 && (
             <span style={{ color: '#b45309' }}>입금대기 <b>{filteredSummary.unpaid}</b>건</span>
           )}
+          {filtered.some(canScanDispatch) && (
+            <button type="button" onClick={() => openBulkDispatch(true)}
+              className="ml-auto inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-[var(--border)] px-3 text-xs font-bold text-[var(--primary)] hover:bg-[var(--accent)]">
+              <Camera size={15} aria-hidden="true" /> 로젠 송장 일괄 인식
+            </button>
+          )}
           <button onClick={exportCsv}
-            className="ml-auto px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 hover:bg-[var(--accent)]"
+            className="px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 hover:bg-[var(--accent)]"
             style={{ background: 'var(--card)', border: '1px solid var(--border)' }}
             title="조회된 주문 CSV 내보내기">
             <span>📤</span> CSV
@@ -1864,7 +1893,7 @@ export default function SmartStoreOrders({
                   title="선택한 네이버 주문을 한 번에 내부주문으로 전환 (+ 발주확인 선택)">
                   <ArrowRight className="w-3.5 h-3.5" />일괄 내부주문
                 </button>
-                <button onClick={openBulkDispatch}
+                <button onClick={() => openBulkDispatch()}
                   className="px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1"
                   style={{ background: '#00ff88', color: '#001a1a' }}>
                   <Truck className="w-3.5 h-3.5" />일괄 발송처리
@@ -2891,13 +2920,13 @@ export default function SmartStoreOrders({
         const dItems = itemsByOrder[dOrder.id] || [];
         const dVisit = isVisitReceiptOrder(dOrder, dItems);
         const dCompanyName = DELIVERY_COMPANIES.find((c) => c.code === dispatchCompany)?.name || '';
-        const dReady = !!dispatchTracking.trim();
+        const dReady = !dispatchScanPending && !!dispatchTracking.trim();
         const dItemLabel = dItems.length
           ? `${dItems[0].product_name || dItems[0].name || '상품'}${dItems.length > 1 ? ` 외 ${dItems.length - 1}건` : ''}`
           : null;
         return (
           <ViewportModal className="store-dispatch-backdrop bg-black/60 backdrop-blur-sm animate-modal-backdrop"
-            onClick={() => setDispatchModalOrder(null)}>
+            onClick={() => setDispatchModalOrder(null)} onKeyDown={(event) => { if (event.key === 'Escape') setDispatchModalOrder(null); }}>
             <div
               role="dialog" aria-modal="true" aria-label="발송 처리"
               className="store-dispatch-dialog relative w-full sm:max-w-lg flex flex-col rounded-t-3xl sm:rounded-2xl border bg-[var(--card)] shadow-[0_25px_80px_-15px_rgba(0,0,0,0.6)] animate-modal-up overflow-hidden"
@@ -3019,6 +3048,16 @@ export default function SmartStoreOrders({
                   </div>
                 </div>
 
+                <LogenScanControl
+                  key={dOrder.id}
+                  onPendingChange={setDispatchScanPending}
+                  onAttach={(number) => {
+                    setDispatchCompany(DEFAULT_COURIER_CODE);
+                    setDispatchTracking(number);
+                    return true;
+                  }}
+                />
+
                 {/* 연동 안내 */}
                 <div className="rounded-xl px-4 py-3 flex items-start gap-2.5 text-xs leading-relaxed"
                   style={{ background: 'color-mix(in srgb, #03c75a 10%, var(--card))', color: 'var(--foreground)', border: '1px solid color-mix(in srgb, #03c75a 32%, transparent)' }}>
@@ -3042,7 +3081,7 @@ export default function SmartStoreOrders({
                   className="flex-1 py-3 rounded-xl font-bold text-sm text-white inline-flex items-center justify-center gap-1.5 transition-all enabled:hover:brightness-105 enabled:active:scale-[0.98] disabled:opacity-40 disabled:cursor-not-allowed"
                   style={{ background: 'linear-gradient(90deg, #03c75a, #16a34a)', boxShadow: dReady ? '0 6px 18px -6px rgba(3,199,90,0.65)' : 'none' }}>
                   <Check className="w-4 h-4" />
-                  {dReady ? '네이버 발송 등록' : '송장번호를 입력하세요'}
+                  {dispatchScanPending ? '사진 인식 결과를 확인하세요' : dReady ? '네이버 발송 등록' : '송장번호를 입력하세요'}
                 </button>
               </div>
             </div>
@@ -3136,9 +3175,23 @@ export default function SmartStoreOrders({
       {bulkDispatchOpen && (() => {
         const eligible = filtered.filter((o) => selectedOrderIds.has(o.id) && isStoreAwaitingDispatch(o, itemsByOrder[o.id] || []));
         const readyCount = eligible.filter((o) => (bulkTrackingMap[o.id] || '').trim().length > 0).length;
+        const scanOrders = eligible.filter(canScanDispatch).map((order) => ({
+          id: String(order.id),
+          label: `${getReceiverName(order, itemsByOrder[order.id] || []) || order.buyer_name || '수령인 미등록'} · #${order.provider_order_id}`,
+          tracking: bulkTrackingMap[order.id],
+        }));
+        const attachBulkScan = (number, orderId) => {
+          const target = scanOrders.find((order) => order.id === orderId);
+          if (!target || target.tracking?.trim() || Object.values(bulkTrackingMap).some((value) => normalizeLogenTracking(value) === number)) return false;
+          setBulkTrackingMap((current) => ({ ...current, [orderId]: number }));
+          setBulkCompanyMap((current) => ({ ...current, [orderId]: DEFAULT_COURIER_CODE }));
+          return true;
+        };
+        const closeBulkDispatch = () => { if (!bulkDispatchLock.current) setBulkDispatchOpen(false); };
         return (
           <ViewportModal className="store-dispatch-backdrop bg-black/60 backdrop-blur-sm animate-modal-backdrop"
-            onClick={() => setBulkDispatchOpen(false)}>
+            onClick={closeBulkDispatch}
+            onKeyDown={(event) => { if (event.key === 'Escape') closeBulkDispatch(); }}>
             <div
               role="dialog" aria-modal="true" aria-label="일괄 발송 처리"
               className="store-dispatch-dialog relative w-full sm:max-w-2xl flex flex-col rounded-t-3xl sm:rounded-2xl border bg-[var(--card)] shadow-[0_25px_80px_-15px_rgba(0,0,0,0.6)] animate-modal-up overflow-hidden"
@@ -3161,7 +3214,7 @@ export default function SmartStoreOrders({
                     선택 {eligible.length}건 · 송장 입력 {readyCount}건
                   </p>
                 </div>
-                <button onClick={() => setBulkDispatchOpen(false)}
+                <button onClick={closeBulkDispatch} disabled={bulkDispatching}
                   className="w-11 h-11 rounded-lg flex items-center justify-center flex-shrink-0 transition-colors hover:bg-[var(--background)]"
                   aria-label="닫기">
                   <X className="w-4 h-4 opacity-60" />
@@ -3174,12 +3227,13 @@ export default function SmartStoreOrders({
                   기본 택배사 — 전체 적용 후 주문별로 다시 바꿀 수 있습니다
                 </div>
                 <div className="flex gap-2">
-                  <select value={bulkDispatchCompany} onChange={(e) => setBulkDispatchCompany(e.target.value)}
+                  <select value={bulkDispatchCompany} disabled={bulkDispatching} onChange={(e) => setBulkDispatchCompany(e.target.value)}
                     className="flex-1 px-3.5 py-2.5 rounded-xl border text-sm font-semibold outline-none focus:ring-2 focus:ring-[#03c75a]/35"
                     style={{ background: 'var(--card)', borderColor: 'var(--border)', color: 'var(--foreground)' }}>
                     {DELIVERY_COMPANIES.map((c) => <option key={c.code} value={c.code}>{c.name}</option>)}
                   </select>
                   <button
+                    disabled={bulkDispatching}
                     onClick={() => setBulkCompanyMap(() => {
                       const next = {};
                       eligible.forEach((o) => { next[o.id] = bulkDispatchCompany; });
@@ -3195,6 +3249,13 @@ export default function SmartStoreOrders({
 
               {/* 주문별 입력 — 입력된 행은 좌측 그린 띠로 완료 표시 */}
               <div className="flex-1 overflow-y-auto px-5 py-3.5 space-y-2.5" style={{ minHeight: 0 }}>
+                {(scanOrders.length > 0 || bulkPhotoShortcut) && <LogenScanControl
+                  orders={scanOrders}
+                  initiallyOpen={bulkPhotoShortcut}
+                  onAttach={attachBulkScan}
+                  onPendingChange={setBulkScanPending}
+                  disabled={bulkDispatching}
+                />}
                 {eligible.map((o) => {
                   const filled = (bulkTrackingMap[o.id] || '').trim().length > 0;
                   return (
@@ -3227,6 +3288,7 @@ export default function SmartStoreOrders({
                           {/* 주문별 개별 택배사 (네이버처럼) */}
                           <select
                             value={bulkCompanyMap[o.id] || bulkDispatchCompany}
+                            disabled={bulkDispatching}
                             onChange={(e) => setBulkCompanyMap((prev) => ({ ...prev, [o.id]: e.target.value }))}
                             className="w-28 flex-shrink-0 px-2.5 py-2 rounded-lg border text-xs font-semibold outline-none focus:ring-2 focus:ring-[#03c75a]/35"
                             style={{ background: 'var(--background)', borderColor: 'var(--border)', color: 'var(--foreground)' }}
@@ -3238,6 +3300,7 @@ export default function SmartStoreOrders({
                             inputMode="numeric"
                             placeholder="송장번호"
                             value={bulkTrackingMap[o.id] || ''}
+                            disabled={bulkDispatching}
                             onChange={(e) => setBulkTrackingMap((prev) => ({ ...prev, [o.id]: e.target.value }))}
                             className="flex-1 min-w-0 px-3 py-2 rounded-lg border text-sm font-mono tracking-wide outline-none focus:ring-2 focus:ring-[#03c75a]/35"
                             style={{
@@ -3271,16 +3334,16 @@ export default function SmartStoreOrders({
                   </span>
                 </div>
                 <div className="flex gap-2.5">
-                  <button onClick={() => setBulkDispatchOpen(false)}
+                  <button onClick={closeBulkDispatch} disabled={bulkDispatching}
                     className="px-5 py-3 rounded-xl font-semibold text-sm border transition-colors hover:bg-[var(--background)]"
                     style={{ borderColor: 'var(--border)', color: 'var(--foreground)' }}>
                     취소
                   </button>
-                  <button onClick={submitBulkDispatch} disabled={readyCount === 0}
+                  <button onClick={submitBulkDispatch} disabled={readyCount === 0 || bulkScanPending || bulkDispatching}
                     className="flex-1 py-3 rounded-xl font-bold text-sm text-white inline-flex items-center justify-center gap-1.5 transition-all enabled:hover:brightness-105 enabled:active:scale-[0.98] disabled:opacity-40 disabled:cursor-not-allowed"
                     style={{ background: 'linear-gradient(90deg, #03c75a, #16a34a)', boxShadow: readyCount > 0 ? '0 6px 18px -6px rgba(3,199,90,0.65)' : 'none' }}>
                     <Check className="w-4 h-4" />
-                    {readyCount > 0 ? `네이버 ${readyCount}건 발송` : '송장번호를 입력하세요'}
+                    {bulkDispatching ? '발송 등록 중…' : bulkScanPending ? '사진 인식 중…' : readyCount > 0 ? `네이버 ${readyCount}건 발송` : '송장번호를 입력하세요'}
                   </button>
                 </div>
               </div>
