@@ -244,6 +244,11 @@ export const supabase = {
     } catch (e) { console.error('deleteOrder:', e); return null; }
   },
 
+  async probePOSConnection() {
+    const rows = await fetchJSON(`${SUPABASE_URL}/rest/v1/products?select=id&limit=1`, { headers });
+    return Array.isArray(rows);
+  },
+
   // ===== 제품 =====
   async getProducts() {
     try {
