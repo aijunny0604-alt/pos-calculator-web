@@ -49,6 +49,6 @@ self.addEventListener('fetch', event => {
   if (event.request.mode === 'navigate' && (url.pathname === scope.pathname || url.pathname === new URL(indexUrl).pathname)) {
     event.respondWith(loadIndex(event.request));
   } else if (scopedFiles.has(url.href)) {
-    event.respondWith(caches.open(cacheName).then(async cache => (await cache.match(event.request)) || fetch(event.request)));
+    event.respondWith(caches.open(cacheName).then(async cache => (await cache.match(url.href, { ignoreVary: true })) || fetch(event.request)));
   }
 });

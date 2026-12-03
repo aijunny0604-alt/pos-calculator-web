@@ -15,7 +15,7 @@ function posOfflineShell() {
       const output = resolve(config.root, config.build.outDir);
       const html = await readFile(resolve(output, 'index.html'), 'utf8');
       const worker = await readFile(resolve(config.root, 'src/lib/posOfflineWorker.js'), 'utf8');
-      const files = ['index.html', ...Array.from(html.matchAll(/\b(?:src|href)="([^"]+)"/g), match => match[1])
+      const files = ['index.html', 'move-logo.png', ...Array.from(html.matchAll(/\b(?:src|href)="([^"]+)"/g), match => match[1])
         .filter(url => url.startsWith(config.base))
         .map(url => url.slice(config.base.length))];
       const version = createHash('sha256').update(html).update(worker).digest('hex').slice(0, 16);

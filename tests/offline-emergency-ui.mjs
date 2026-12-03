@@ -40,7 +40,7 @@ try {
     const page = await context.newPage();
     await page.goto(url);
     await page.getByText('비상 테스트 레조', {exact:true}).first().waitFor();
-    await page.waitForFunction(() => !!navigator.serviceWorker.controller);
+    await page.waitForFunction(() => navigator.serviceWorker.controller?.state === 'activated');
     const catalog = await page.evaluate(() => localStorage.getItem('move-pos-emergency-catalog-v1'));
     assert.match(catalog, /비상 테스트 레조/);
     assert.doesNotMatch(catalog, /CACHE_FILTER_SENTINEL/);
@@ -51,6 +51,7 @@ try {
       await page.getByText('서버 연결이 원활하지 않습니다',{exact:true}).waitFor();
     } else {
       await context.setOffline(true);
+      await page.waitForFunction(() => !navigator.onLine);
       await page.reload();
       await page.getByText('인터넷 연결이 끊겼습니다',{exact:true}).waitFor();
     }
