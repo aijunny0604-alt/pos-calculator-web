@@ -77,9 +77,11 @@ export default function usePosStoreShare({ orders, orderReadAt, online, draftCou
     const interval = setInterval(synchronize, 15000);
     const onVisible = () => { if (!document.hidden) void synchronize(); };
     document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('online', synchronize);
     return () => {
       clearInterval(interval);
       document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('online', synchronize);
     };
   }, [settings, synchronize]);
 

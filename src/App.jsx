@@ -34,6 +34,7 @@ const SupplierLedger = lazy(() => import('@/pages/SupplierLedger'));
 import { supabase, supabaseClient } from '@/lib/supabase';
 import { validateCoreData, POS_CONNECTION_EVENT } from '@/lib/posConnection';
 import { cacheEmergencyCatalog, prepareEmergencyCart, readEmergencyDrafts, removeEmergencyDraft } from '@/lib/posEmergency';
+import { storeShareAddress, storeShareSetupHost } from '@/lib/posStoreShare';
 import EmergencyOrdersModal from '@/components/EmergencyOrdersModal';
 import StoreShareModal from '@/components/StoreShareModal';
 import usePosStoreShare from '@/hooks/usePosStoreShare';
@@ -87,7 +88,24 @@ export default function App() {
   const [connectionRetrying, setConnectionRetrying] = useState(false);
   const [emergencyOrdersOpen, setEmergencyOrdersOpen] = useState(false);
   const [emergencyOrderCount, setEmergencyOrderCount] = useState(() => readEmergencyDrafts().length);
+  const [storeShareHost, setStoreShareHost] = useState(() => {
+    try { return localStorage.getItem('move-pos-store-share-host') || ''; } catch { return ''; }
+  });
   const [storeShareOpen, setStoreShareOpen] = useState(false);
+  useEffect(() => {
+    function openStoreShareSetup() {
+      const host = storeShareSetupHost(window.location.hash);
+      if (!host) return;
+      setStoreShareHost(host);
+      setStoreShareOpen(true);
+      try { localStorage.setItem('move-pos-store-share-host', host); } catch { /* optional hint */ }
+      const { pathname, search } = window.location;
+      window.history.replaceState(window.history.state, '', pathname + search);
+    }
+    openStoreShareSetup();
+    window.addEventListener('hashchange', openStoreShareSetup);
+    return () => window.removeEventListener('hashchange', openStoreShareSetup);
+  }, []);
   const storeShare = usePosStoreShare({
     orders, orderReadAt, online: supabaseConnected && !connectionProblem, draftCount: emergencyOrderCount,
   });
@@ -1474,7 +1492,7 @@ export default function App() {
           </div>
         </div>
       )}
-      {storeShareOpen && <StoreShareModal share={storeShare} onClose={() => setStoreShareOpen(false)} />}
+      {storeShareOpen && <StoreShareModal share={storeShare} address={storeShareAddress(storeShareHost)} onClose={() => setStoreShareOpen(false)} />}
       {emergencyOrdersOpen && (
         <EmergencyOrdersModal online={supabaseConnected && !connectionProblem} cartInUse={cart.length > 0}
           onReview={reviewEmergencyOrder} onChange={refreshEmergencyOrderCount} onClose={() => setEmergencyOrdersOpen(false)} />

@@ -1,6 +1,18 @@
 const prefix = 'move-pos-share-v1-';
 const devicePattern = /^[0-9a-f-]{36}$/i;
+const setupHostPattern = /^[a-z\d](?:[a-z\d-]{0,13}[a-z\d])?$/i;
 const maxShareFileBytes = 5 * 1024 * 1024;
+
+export function storeShareSetupHost(hash) {
+  if (!hash.startsWith('#store-share=')) return '';
+  const host = hash.slice('#store-share='.length);
+  return setupHostPattern.test(host) ? host.toUpperCase() : '';
+}
+
+export function storeShareAddress(host) {
+  return typeof host === 'string' && setupHostPattern.test(host) ? String.raw`\\${host}\MOVE-POS` : '';
+}
+
 const koreaDate = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul' });
 const dayOf = value => {
   const time = new Date(value);

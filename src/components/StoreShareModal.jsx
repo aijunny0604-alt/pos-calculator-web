@@ -6,19 +6,33 @@ import { formatPrice } from '@/lib/utils';
 const action = 'inline-flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-[var(--border)] px-3 text-sm font-semibold hover:bg-[var(--accent)] disabled:opacity-50';
 const stamp = value => new Date(value).toLocaleString('ko-KR', { timeZone:'Asia/Seoul' });
 
-export default function StoreShareModal({ share, onClose }) {
+export default function StoreShareModal({ share, address, onClose }) {
   const titleId = useId();
   const [tab, setTab] = useState('orders');
   const [name, setName] = useState(share.settings?.name || '');
   const [publish, setPublish] = useState(share.settings?.publishingOrders || false);
   const [query, setQuery] = useState('');
   const [disconnecting, setDisconnecting] = useState(false);
+  const [copyFailed, setCopyFailed] = useState(false);
   const { view, settings, status, notice, busy, supported } = share;
   const data = tab === 'orders' ? view.snapshot?.orders ?? [] : view.drafts;
   const search = query.trim().normalize('NFKC').toLowerCase();
   const shown = search ? data.filter(row =>
     [row.customerName || row.customerLabel, row.id, ...row.items.map(item => item.name)]
       .join(' ').normalize('NFKC').toLowerCase().includes(search)) : data;
+
+  function connectFolder() {
+    if (address && !settings) {
+      setCopyFailed(false);
+      // Start both requests in the click handler so the folder picker keeps user activation.
+      if (navigator.clipboard?.writeText) {
+        navigator.clipboard.writeText(address).catch(() => setCopyFailed(true));
+      } else {
+        setCopyFailed(true);
+      }
+    }
+    void share.choose(name.trim() || '매장 PC', publish);
+  }
 
   return (
     <ViewportModal className="store-dispatch-backdrop move-dialog-backdrop" onClick={onClose}>
@@ -28,7 +42,7 @@ export default function StoreShareModal({ share, onClose }) {
         <div className="flex shrink-0 items-start justify-between gap-2 border-b border-[var(--border)] p-4">
           <div className="min-w-0">
             <h2 id={titleId} className="text-lg font-bold">매장 주문 공유</h2>
-            <p className="mt-1 text-xs text-[var(--muted-foreground)]">매장 PC에서 같은 Windows 공유 폴더를 선택하세요.</p>
+            <p className="mt-1 text-xs text-[var(--muted-foreground)]">처음 한 번 공유 폴더를 선택하면 다음부터 자동으로 연결합니다.</p>
           </div>
           <button type="button" className={action} aria-label="매장 주문 공유 닫기" onClick={onClose}><X size={17} /></button>
         </div>
@@ -36,13 +50,23 @@ export default function StoreShareModal({ share, onClose }) {
         <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
           {!supported ? <p role="status" className="rounded-lg bg-[var(--background)] p-3 text-sm">공유 폴더 선택을 지원하는 Windows Chrome 또는 Edge에서 열어 주세요.</p> : (
             <div className="space-y-2 rounded-xl border border-[var(--border)] p-3">
-              {settings && <p className="break-words text-sm">연결 폴더 <strong>{settings.folder.name}</strong></p>}
+              {settings ? <p className="break-words text-sm">선택한 폴더 <strong>{settings.folder.name}</strong>
+                {status === 'ready' && <span role="status" className="ml-2 text-xs font-semibold text-[var(--primary)]">자동 동기화 켜짐</span>}
+              </p> : address && <div className="space-y-1.5">
+                <label className="block text-sm font-semibold" htmlFor={`${titleId}-address`}>매장 공유 주소</label>
+                <input id={`${titleId}-address`} className="min-h-11 w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 font-mono text-sm"
+                  value={address} readOnly onFocus={event => event.currentTarget.select()} />
+                <p className="text-xs leading-relaxed text-[var(--muted-foreground)]">
+                  폴더 선택창의 주소줄에 주소를 붙여넣고 Enter를 누른 뒤 폴더를 선택하세요.
+                </p>
+                {copyFailed && <p role="status" className="text-xs text-[var(--destructive)]">자동 복사가 되지 않았습니다. 위 주소를 직접 복사해 주세요.</p>}
+              </div>}
               <div className="flex flex-wrap items-center gap-2">
                 <input aria-label="이 PC 이름" placeholder="이 PC 이름 (예: 카운터)" maxLength={32}
-                  className="min-h-11 min-w-0 grow rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 text-sm"
+                  className="min-h-11 min-w-0 flex-1 basis-40 rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 text-sm"
                   value={name} onChange={event => setName(event.target.value)} />
-                <button type="button" className={action} disabled={busy} onClick={() => share.choose(name.trim() || '매장 PC', publish)}>
-                  <FolderOpen size={16} aria-hidden="true" /> {settings ? '폴더 변경' : '공유 폴더 연결'}
+                <button type="button" className={action} disabled={busy} onClick={connectFolder}>
+                  <FolderOpen size={16} aria-hidden="true" /> {settings ? '폴더 변경' : address ? '주소 복사하고 폴더 선택' : '공유 폴더 연결'}
                 </button>
               </div>
               <label className="flex min-h-11 items-center gap-2 text-sm font-medium">

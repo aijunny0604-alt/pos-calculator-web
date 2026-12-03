@@ -1,11 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildStoreOrdersSnapshot, readStoreShare, writeStoreShare } from '../src/lib/posStoreShare.js';
+import { buildStoreOrdersSnapshot, readStoreShare, storeShareAddress, storeShareSetupHost, writeStoreShare } from '../src/lib/posStoreShare.js';
 
 const a = { deviceId:'54c275a9-5b40-43c7-8cc3-f73a1920b111', name:'카운터', publishingOrders:true };
 const b = { deviceId:'54c275a9-5b40-43c7-8cc3-f73a1920b222', name:'정비실', publishingOrders:false };
 const today = '2026-12-03';
 const morning = '2026-12-03T10:05:00+09:00';
+
+test('setup links prefill the fixed share on a single Windows computer name', () => {
+  assert.equal(storeShareAddress(storeShareSetupHost('#store-share=counter-pc')), String.raw`\\COUNTER-PC\MOVE-POS`);
+  for (const fragment of ['', '#orders', '#store-share=10.0.0.1', '#store-share=pc.example.com', '#store-share=pc%5cother', '#store-share=-pc']) {
+    assert.equal(storeShareAddress(storeShareSetupHost(fragment)), '');
+  }
+  assert.equal(storeShareAddress(undefined), '');
+});
 
 function sharedDirectory() {
   const files = new Map();
