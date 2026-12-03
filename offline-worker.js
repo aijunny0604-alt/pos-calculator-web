@@ -1,4 +1,4 @@
-const { version, files } = {"version":"7fae78b3fabc2851","files":["index.html","move-logo.png","assets/polyfills-CtV0rmAl.js","favicon-32.png","apple-touch-icon.png","manifest.json","assets/index-0CoPEKi8.js","assets/sentry-CUBsElZn.js","assets/react-core-DNOvtCZq.js","assets/supabase-js-DJlw-8UZ.js","assets/index-C-SQm2V4.css","assets/polyfills-legacy-CJFURZu-.js","assets/index-legacy-CF-KixCc.js"]};
+const { version, files } = {"version":"3e6c032abcc462fc","files":["index.html","move-logo.png","assets/polyfills-CtV0rmAl.js","favicon-32.png","apple-touch-icon.png","manifest.json","assets/index-DEwVz6BQ.js","assets/sentry-CUBsElZn.js","assets/react-core-DNOvtCZq.js","assets/supabase-js-DJlw-8UZ.js","assets/index-C-SQm2V4.css","assets/polyfills-legacy-Ce_GIZB1.js","assets/index-legacy-CRDQYS1D.js"]};
 const prefix = 'move-pos-static-';
 const cacheName = prefix + version;
 const indexUrl = new URL('index.html', self.registration.scope).href;
