@@ -33,6 +33,10 @@ export default function MainPOS({
   onOpenOrder,
   onOpenTextAnalyze,
   onOpenQuickCalculator,
+  onOpenEmergencyOrders,
+  onOpenStoreShare,
+  emergencyOrderCount = 0,
+  onEmergencyOrderSaved,
   showToast,
   saveOrder,
   isSaving = false,
@@ -441,6 +445,18 @@ export default function MainPOS({
     if (saved) setShowOrderConfirm(false);
   };
 
+  const storeShareButton = onOpenStoreShare && (
+    <button type="button" onClick={onOpenStoreShare} className="min-h-11 shrink-0 rounded-lg px-2 text-xs font-semibold text-[var(--primary)] hover:bg-[var(--accent)]">
+      매장 공유
+    </button>
+  );
+  const emergencyButton = onOpenEmergencyOrders && (
+    <button type="button" onClick={onOpenEmergencyOrders}
+      className="min-h-11 shrink-0 rounded-lg px-2 text-xs font-semibold text-[var(--primary)] hover:bg-[var(--accent)]">
+      비상 주문{emergencyOrderCount > 0 && ` ${emergencyOrderCount}건`}
+    </button>
+  );
+
   return (
     <div className="pos-workspace flex h-full" style={{ background: 'var(--background)' }}>
       {/* LEFT: Product Catalog */}
@@ -461,6 +477,8 @@ export default function MainPOS({
           <h1 className="ml-2 text-lg font-bold" style={{ color: 'var(--foreground)' }}>제품 주문</h1>
           <div className="flex-1" />
           <div className="flex items-center gap-1">
+            {storeShareButton}
+            {emergencyButton}
             {onOpenQuickCalculator && (
               <button
                 onClick={onOpenQuickCalculator}
@@ -495,6 +513,7 @@ export default function MainPOS({
             <ShoppingCart className="w-5 h-5 text-[var(--primary)]" />
             <h1 className="text-xl font-bold text-[var(--foreground)]">제품 주문</h1>
             <span className="text-xs text-[var(--muted-foreground)] ml-1">상품 검색 · 주문 담기</span>
+            <div className="ml-auto flex gap-1">{storeShareButton}{emergencyButton}</div>
           </div>
           {/* Search bar with AI button */}
           <div className="flex gap-2 items-center">
@@ -1251,7 +1270,10 @@ export default function MainPOS({
               order_number: orderData.orderNumber,
               existing_customer_id: orderData.existingCustomerId,
             });
-            if (result) {onClearLoadedCustomer?.();}
+            if (result) {
+              if (effectiveCustomer?.emergencyDraftId) onEmergencyOrderSaved?.(effectiveCustomer.emergencyDraftId);
+              onClearLoadedCustomer?.();
+            }
             else orderSaveInProgress.current = false;
             return result;
             } catch (error) {

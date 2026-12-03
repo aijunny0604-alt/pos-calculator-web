@@ -1,11 +1,34 @@
+import { createHash } from 'node:crypto'
+import { readFile, writeFile } from 'node:fs/promises'
+import { resolve } from 'node:path'
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import legacy from '@vitejs/plugin-legacy'
+
+function posOfflineShell() {
+  let config;
+  return {
+    name: 'pos-offline-shell',
+    apply: 'build',
+    configResolved(resolved) { config = resolved; },
+    async closeBundle() {
+      const output = resolve(config.root, config.build.outDir);
+      const html = await readFile(resolve(output, 'index.html'), 'utf8');
+      const worker = await readFile(resolve(config.root, 'src/lib/posOfflineWorker.js'), 'utf8');
+      const files = ['index.html', ...Array.from(html.matchAll(/\b(?:src|href)="([^"]+)"/g), match => match[1])
+        .filter(url => url.startsWith(config.base))
+        .map(url => url.slice(config.base.length))];
+      const version = createHash('sha256').update(html).update(worker).digest('hex').slice(0, 16);
+      await writeFile(resolve(output, 'offline-worker.js'), worker.replace('/*POS_OFFLINE_SHELL*/ null', JSON.stringify({ version, files: [...new Set(files)] })));
+    },
+  };
+}
 
 export default defineConfig({
   base: '/pos-calculator-web/',
   plugins: [
     react(),
+    posOfflineShell(),
     // 구형 Samsung Internet / Android Chrome 호환 — 흰 화면 버그 fix
     // 모던 빌드는 그대로 + 레거시 빌드(SystemJS) 폴리필 자동 주입
     legacy({

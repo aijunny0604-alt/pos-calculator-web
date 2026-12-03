@@ -28,3 +28,8 @@ ReactDOM.createRoot(document.getElementById('root')).render(
     <StoreQrConnect candidate={storeQrCandidate} />
   </React.StrictMode>
 )
+
+if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+  navigator.serviceWorker.register(`${import.meta.env.BASE_URL}offline-worker.js`)
+    .catch(error => console.warn('비상 주문 화면 준비 실패', error))
+}

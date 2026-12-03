@@ -33,6 +33,10 @@ const SupplierLedger = lazy(() => import('@/pages/SupplierLedger'));
 
 import { supabase, supabaseClient } from '@/lib/supabase';
 import { validateCoreData, POS_CONNECTION_EVENT } from '@/lib/posConnection';
+import { cacheEmergencyCatalog, prepareEmergencyCart, readEmergencyDrafts, removeEmergencyDraft } from '@/lib/posEmergency';
+import EmergencyOrdersModal from '@/components/EmergencyOrdersModal';
+import StoreShareModal from '@/components/StoreShareModal';
+import usePosStoreShare from '@/hooks/usePosStoreShare';
 import { subscribePosChanges, mergePosChange } from '@/lib/posRealtime';
 import { exchangeOrderOrigins } from '@/lib/orderReturns';
 import { createOrderArrivalTracker } from '@/lib/orderArrival';
@@ -50,6 +54,7 @@ export default function App() {
   // 현재 페이지를 세션에 보존 → lazy 청크 404로 ChunkErrorBoundary가 자동 새로고침해도
   // 대시보드로 튕기지 않고 보던 페이지(스토어/MOVIS 등)로 복귀. (2026-06-11 fix)
   const [currentPage, setCurrentPageRaw] = useState(() => {
+    if (!navigator.onLine) return 'pos';
     try { return sessionStorage.getItem('pos_current_page') || 'dashboard'; } catch { return 'dashboard'; }
   });
   const setCurrentPage = useCallback((page) => {
@@ -73,12 +78,27 @@ export default function App() {
   // ─── Core data ────────────────────────────────────────────────
   const [products, setProducts] = useState([]);
   const [orders, setOrders] = useState([]);
+  const [orderReadAt, setOrderReadAt] = useState(null);
   const [customers, setCustomers] = useState([]);
   const [savedCarts, setSavedCarts] = useState([]);
   const [aiLearningData, setAiLearningData] = useState([]);
   const [supabaseConnected, setSupabaseConnected] = useState(false);
   const [connectionProblem, setConnectionProblem] = useState(() => navigator.onLine ? 'checking' : 'offline');
   const [connectionRetrying, setConnectionRetrying] = useState(false);
+  const [emergencyOrdersOpen, setEmergencyOrdersOpen] = useState(false);
+  const [emergencyOrderCount, setEmergencyOrderCount] = useState(() => readEmergencyDrafts().length);
+  const [storeShareOpen, setStoreShareOpen] = useState(false);
+  const storeShare = usePosStoreShare({
+    orders, orderReadAt, online: supabaseConnected && !connectionProblem, draftCount: emergencyOrderCount,
+  });
+  const refreshEmergencyOrderCount = useCallback(() => setEmergencyOrderCount(readEmergencyDrafts().length), []);
+  useEffect(() => {
+    window.addEventListener('storage', refreshEmergencyOrderCount);
+    return () => window.removeEventListener('storage', refreshEmergencyOrderCount);
+  }, [refreshEmergencyOrderCount]);
+  useEffect(() => {
+    if (supabaseConnected && !connectionProblem && products !== priceData) cacheEmergencyCatalog(products);
+  }, [supabaseConnected, connectionProblem, products]);
   const connectionRecovery = useRef({ active: true, retry: null });
   const coreData = useRef(null);
   coreData.current = { orders, products, customers, savedCarts };
@@ -280,8 +300,10 @@ export default function App() {
         if (disposed || !navigator.onLine) return;
 
         const formattedOrders = nextOrders.map(formatOrder);
+        if (nextProducts.length === 0) cacheEmergencyCatalog(nextProducts);
         // 조회 중 다른 작업에서 갱신한 화면 데이터는 이전 응답으로 덮어쓰지 않는다.
         setOrders(current => current === previous.orders ? formattedOrders : current);
+        setOrderReadAt(Date.now());
         setProducts(current => current === previous.products ? (nextProducts.length ? nextProducts : priceData) : current);
         setCustomers(current => current === previous.customers ? nextCustomers : current);
         setSavedCarts(current => current === previous.savedCarts ? nextCarts : current);
@@ -392,6 +414,7 @@ export default function App() {
     const stopRealtime = subscribePosChanges(supabaseClient, (table, payload) => {
       if (table === 'orders') {
         orderRevision++;
+        setOrderReadAt(Date.now());
         if (orderArrivals.current.event(payload, customersRef.current)) {
           playAlertSound('order');
           showToast(`새 업체 주문 · ${payload.new?.customer_name || '일반고객'}`, 'success');
@@ -411,6 +434,7 @@ export default function App() {
       const startOfToday = new Date(`${getTodayKST()}T00:00:00+09:00`).toISOString();
       supabase.getOrdersSince(startOfToday).then((d) => {
         if (!d || connectionRecovery.current.active || revisionAtStart !== orderRevision) return;
+        setOrderReadAt(Date.now());
         const arrivals = orderArrivals.current.scan(d, customersRef.current);
         if (arrivals.length) {
           playAlertSound('order');
@@ -428,7 +452,10 @@ export default function App() {
       try {
         const [ordersSnapshot, cartsSnapshot] = await Promise.all([supabase.getOrders(), supabase.getSavedCarts()]);
         if (connectionRecovery.current.active) return;
-        if (ordersSnapshot && revisionAtStart === orderRevision) setOrders(ordersSnapshot.map(formatOrder));
+        if (ordersSnapshot && revisionAtStart === orderRevision) {
+          setOrders(ordersSnapshot.map(formatOrder));
+          setOrderReadAt(Date.now());
+        }
         if (cartsSnapshot && cartsRevisionAtStart === cartsRevision) setSavedCarts(cartsSnapshot);
         if (ordersSnapshot && cartsSnapshot) lastFullRefreshAt = Date.now();
       } finally { fullRefreshInFlight = false; }
@@ -559,6 +586,10 @@ export default function App() {
   // ─── Save order (with same-day merge logic) ───────────────────
   const saveOrder = useCallback(
     async (orderData) => {
+      if (connectionRecovery.current.active || !navigator.onLine) {
+        showToast('데이터 연결을 확인하는 중입니다. 비상 주문으로 임시 저장할 수 있습니다.', 'error');
+        return null;
+      }
       setIsSaving(true);
       setSavingStep('주문 정보 확인 중...');
       try {
@@ -1011,6 +1042,35 @@ export default function App() {
   // ─── Add items from TextAnalyze to cart ───────────────────────
   // 절차 간소화: AI 인식 → 담기 → 메인 안 거치고 곧바로 주문서(OrderPage) 자동 오픈
   const [autoOpenOrderConfirmNonce, setAutoOpenOrderConfirmNonce] = useState(0);
+
+  const reviewEmergencyOrder = (draft) => {
+    if (connectionRecovery.current.active || !navigator.onLine) return '데이터가 다시 연결되면 불러올 수 있습니다.';
+    if (cart.length) return '현재 장바구니를 비운 뒤 불러올 수 있습니다.';
+    const { items, missing } = prepareEmergencyCart(draft, products === priceData ? [] : products);
+    if (missing.length) return `현재 상품 목록에서 찾을 수 없는 품목이 있습니다. ${missing.join(', ')}`;
+    if (!items.length) return '불러올 품목이 없습니다.';
+    setCartWithHistory(items);
+    setPriceType(draft.priceType);
+    setLoadedCustomer({
+      name: draft.customerLabel,
+      memo: `비상 주문 작성 ${new Date(draft.savedAt).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' })}`,
+      emergencyDraftId: draft.id,
+    });
+    setEmergencyOrdersOpen(false);
+    setCurrentPage('pos');
+    setAutoOpenOrderConfirmNonce(value => value + 1);
+    showToast('비상 주문을 불러왔습니다. 단가와 재고를 확인하고 주문을 확정해 주세요.', 'info');
+    return null;
+  };
+
+  const completeEmergencyOrder = (id) => {
+    try {
+      removeEmergencyDraft(id);
+      refreshEmergencyOrderCount();
+    } catch {
+      showToast('주문은 저장됐습니다. 이 기기의 임시 주문을 다시 접수하기 전에 내역을 확인해 주세요.', 'warning');
+    }
+  };
   const handleAddToCart = useCallback(
     (newItems) => {
       setCartWithHistory((prev) => {
@@ -1080,6 +1140,10 @@ export default function App() {
             onOpenQuickCalculator={() => setShowQuickCalc(true)}
             showToast={showToast}
             saveOrder={saveOrder}
+            onOpenEmergencyOrders={() => setEmergencyOrdersOpen(true)}
+            onOpenStoreShare={() => setStoreShareOpen(true)}
+            emergencyOrderCount={emergencyOrderCount}
+            onEmergencyOrderSaved={completeEmergencyOrder}
             isSaving={isSaving}
             savingStep={savingStep}
             customers={customers}
@@ -1387,12 +1451,20 @@ export default function App() {
   // ─── Render ───────────────────────────────────────────────────
   return (
     <>
-      {connectionProblem && (
+      {connectionProblem && !emergencyOrdersOpen && !storeShareOpen && (
         <div role="alert" aria-live="assertive" className="fixed top-3 left-1/2 z-[9999] w-[min(94vw,560px)] -translate-x-1/2 rounded-xl border px-4 py-3 shadow-lg" style={{ background:'var(--card)', color:'var(--foreground)', borderColor:'var(--warning)' }}>
           <div className="font-bold">{connectionProblem === 'offline' ? '인터넷 연결이 끊겼습니다' : connectionProblem === 'checking' ? '데이터 연결을 확인하고 있습니다' : '서버 연결이 원활하지 않습니다'}</div>
           <p className="mt-1 text-sm leading-relaxed">{connectionProblem === 'offline' ? '인터넷이 다시 연결되면 주문과 재고를 자동으로 갱신합니다.' : supabaseConnected ? '최근에 불러온 데이터를 표시하고 있습니다. 서버가 응답하면 자동으로 갱신합니다.' : '서버가 응답하면 주문과 재고를 자동으로 불러옵니다.'}</p>
           <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
             <p className="text-xs">저장 결과가 불확실한 작업은 중복 처리하기 전에 내역을 확인해 주세요.</p>
+            <button type="button" onClick={() => setEmergencyOrdersOpen(true)}
+              className="min-h-11 rounded-lg border border-[var(--primary)] px-3 text-sm font-semibold text-[var(--primary)]">
+              비상 주문
+            </button>
+            <button type="button" onClick={() => setStoreShareOpen(true)}
+              className="min-h-11 rounded-lg border border-[var(--border)] px-3 text-sm font-semibold text-[var(--primary)]">
+              매장 공유
+            </button>
             {connectionProblem !== 'offline' && (
               <button type="button" onClick={() => connectionRecovery.current.retry?.()} disabled={connectionRetrying}
                 className="min-h-11 rounded-lg border border-[var(--border)] px-3 text-sm font-semibold text-[var(--primary)] disabled:opacity-60">
@@ -1401,6 +1473,11 @@ export default function App() {
             )}
           </div>
         </div>
+      )}
+      {storeShareOpen && <StoreShareModal share={storeShare} onClose={() => setStoreShareOpen(false)} />}
+      {emergencyOrdersOpen && (
+        <EmergencyOrdersModal online={supabaseConnected && !connectionProblem} cartInUse={cart.length > 0}
+          onReview={reviewEmergencyOrder} onChange={refreshEmergencyOrderCount} onClose={() => setEmergencyOrdersOpen(false)} />
       )}
       {/* 전역 스토어 주문 알림 — 어느 페이지에서든 신규주문/취소 시 알림음+팝업+OS알림 */}
       <StoreOrderAlerts />
