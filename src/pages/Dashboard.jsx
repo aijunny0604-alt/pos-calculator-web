@@ -8,6 +8,7 @@ import { formatPrice, formatDateTime, getTodayKST, toDateKST } from '@/lib/utils
 import { supabase } from '@/lib/supabase';
 import PaymentDashboardSection from '@/components/dashboard/PaymentDashboardSection';
 import ConnectionBanner from '@/components/dashboard/ConnectionBanner';
+import ServerHealthCard from '@/components/dashboard/ServerHealthCard';
 import SmartAlertFeed from '@/components/dashboard/SmartAlertFeed';
 import MorningBriefing from '@/components/dashboard/MorningBriefing';
 import PurchaseStatusWidget from '@/components/dashboard/PurchaseStatusWidget';
@@ -19,6 +20,9 @@ export default function Dashboard({
   savedCarts = [],
   customers = [],
   supabaseConnected,
+  connectionProblem,
+  lastOrderReadAt,
+  onOpenOrderBackup,
   setCurrentPage,
   onViewOrder,
   onUpdateOrder,
@@ -121,6 +125,7 @@ export default function Dashboard({
         </div>
         <ConnectionBanner isOnline={supabaseConnected} />
       </div>
+      <ServerHealthCard connected={supabaseConnected} connectionProblem={connectionProblem} lastOrderReadAt={lastOrderReadAt} onOpenOrderBackup={onOpenOrderBackup} />
 
       {/* ===== 핵심 지표 — 한 그리드 4열 2행으로 정렬 (돈 4개 / 운영 4개). 이전엔 4+3 분리라 카드가 어긋나 보였음 ===== */}
       {/* 1행: 돈 흐름 */}

@@ -36,6 +36,8 @@ import { validateCoreData, POS_CONNECTION_EVENT } from '@/lib/posConnection';
 import { cacheEmergencyCatalog, prepareEmergencyCart, readEmergencyDrafts, removeEmergencyDraft } from '@/lib/posEmergency';
 import { storeShareAddress, storeShareSetupHost } from '@/lib/posStoreShare';
 import EmergencyOrdersModal from '@/components/EmergencyOrdersModal';
+import OrderBackupModal from '@/components/OrderBackupModal';
+import usePosOrderBackup from '@/hooks/usePosOrderBackup';
 import StoreShareModal from '@/components/StoreShareModal';
 import usePosStoreShare from '@/hooks/usePosStoreShare';
 import { subscribePosChanges, mergePosChange } from '@/lib/posRealtime';
@@ -87,6 +89,9 @@ export default function App() {
   const [connectionProblem, setConnectionProblem] = useState(() => navigator.onLine ? 'checking' : 'offline');
   const [connectionRetrying, setConnectionRetrying] = useState(false);
   const [emergencyOrdersOpen, setEmergencyOrdersOpen] = useState(false);
+  const [orderBackupOpen, setOrderBackupOpen] = useState(false);
+  const orderBackup = usePosOrderBackup();
+  const captureOrderBackup = orderBackup.capture;
   const [emergencyOrderCount, setEmergencyOrderCount] = useState(() => readEmergencyDrafts().length);
   const [storeShareHost, setStoreShareHost] = useState(() => {
     try { return localStorage.getItem('move-pos-store-share-host') || ''; } catch { return ''; }
@@ -314,6 +319,7 @@ export default function App() {
         const [nextOrders, nextProducts, nextCustomers, nextCarts] = await Promise.all([
           supabase.getOrders(), supabase.getProducts(), supabase.getCustomers(), supabase.getSavedCarts(),
         ]);
+        if (!disposed && nextOrders && coreData.current.orders === previous.orders) captureOrderBackup(nextOrders);
         validateCoreData(nextOrders, nextProducts, nextCustomers, nextCarts);
         if (disposed || !navigator.onLine) return;
 
@@ -395,7 +401,7 @@ export default function App() {
       window.removeEventListener('online', onOnline);
       document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [formatOrder]);
+  }, [formatOrder, captureOrderBackup]);
 
   // ─── 스마트스토어 메뉴 배지 ────────────────────────────────────
   // 처리 대기(배송 전 미처리) 주문 건수, 날짜 무관.
@@ -452,6 +458,7 @@ export default function App() {
       const startOfToday = new Date(`${getTodayKST()}T00:00:00+09:00`).toISOString();
       supabase.getOrdersSince(startOfToday).then((d) => {
         if (!d || connectionRecovery.current.active || revisionAtStart !== orderRevision) return;
+        captureOrderBackup(d, startOfToday);
         setOrderReadAt(Date.now());
         const arrivals = orderArrivals.current.scan(d, customersRef.current);
         if (arrivals.length) {
@@ -471,6 +478,7 @@ export default function App() {
         const [ordersSnapshot, cartsSnapshot] = await Promise.all([supabase.getOrders(), supabase.getSavedCarts()]);
         if (connectionRecovery.current.active) return;
         if (ordersSnapshot && revisionAtStart === orderRevision) {
+          captureOrderBackup(ordersSnapshot);
           setOrders(ordersSnapshot.map(formatOrder));
           setOrderReadAt(Date.now());
         }
@@ -508,7 +516,7 @@ export default function App() {
       document.removeEventListener('visibilitychange', handleVisibility);
       stopRealtime();
     };
-  }, [supabaseConnected, refreshSmartstoreCount, formatOrder, showToast]);
+  }, [supabaseConnected, refreshSmartstoreCount, formatOrder, showToast, captureOrderBackup]);
 
   // ─── Derived: badge counts ──────────────────────────────────
   const todayOrderCount = useMemo(() => {
@@ -537,9 +545,13 @@ export default function App() {
 
   // ─── Refresh helpers ──────────────────────────────────────────
   const refreshOrders = useCallback(async () => {
+    const previous = coreData.current.orders;
     const data = await supabase.getOrders();
-    if (data) setOrders(data.map(formatOrder));
-  }, [formatOrder]);
+    if (data) {
+      if (coreData.current.orders === previous) captureOrderBackup(data);
+      setOrders(data.map(formatOrder));
+    }
+  }, [formatOrder, captureOrderBackup]);
 
   const refreshCustomers = useCallback(async () => {
     const data = await supabase.getCustomers();
@@ -1127,6 +1139,9 @@ export default function App() {
             savedCarts={savedCarts}
             customers={customers}
             supabaseConnected={supabaseConnected && !connectionProblem}
+            connectionProblem={connectionProblem}
+            lastOrderReadAt={orderReadAt}
+            onOpenOrderBackup={() => setOrderBackupOpen(true)}
             setCurrentPage={setCurrentPage}
             onViewOrder={(order, list) => { setDetailDirection(0); setDetailOrderList(list || []); setSelectedOrder(order); }}
             onUpdateOrder={handleUpdateOrder}
@@ -1452,7 +1467,10 @@ export default function App() {
             products={products}
             savedCarts={savedCarts}
             customers={customers}
-            supabaseConnected={supabaseConnected}
+            supabaseConnected={supabaseConnected && !connectionProblem}
+            connectionProblem={connectionProblem}
+            lastOrderReadAt={orderReadAt}
+            onOpenOrderBackup={() => setOrderBackupOpen(true)}
             setCurrentPage={setCurrentPage}
             onViewOrder={(order) => setSelectedOrder(order)}
             onUpdateOrder={handleUpdateOrder}
@@ -1469,7 +1487,7 @@ export default function App() {
   // ─── Render ───────────────────────────────────────────────────
   return (
     <>
-      {connectionProblem && !emergencyOrdersOpen && !storeShareOpen && (
+      {connectionProblem && !emergencyOrdersOpen && !storeShareOpen && !orderBackupOpen && (
         <div role="alert" aria-live="assertive" className="fixed top-3 left-1/2 z-[9999] w-[min(94vw,560px)] -translate-x-1/2 rounded-xl border px-4 py-3 shadow-lg" style={{ background:'var(--card)', color:'var(--foreground)', borderColor:'var(--warning)' }}>
           <div className="font-bold">{connectionProblem === 'offline' ? '인터넷 연결이 끊겼습니다' : connectionProblem === 'checking' ? '데이터 연결을 확인하고 있습니다' : '서버 연결이 원활하지 않습니다'}</div>
           <p className="mt-1 text-sm leading-relaxed">{connectionProblem === 'offline' ? '인터넷이 다시 연결되면 주문과 재고를 자동으로 갱신합니다.' : supabaseConnected ? '최근에 불러온 데이터를 표시하고 있습니다. 서버가 응답하면 자동으로 갱신합니다.' : '서버가 응답하면 주문과 재고를 자동으로 불러옵니다.'}</p>
@@ -1483,6 +1501,10 @@ export default function App() {
               className="min-h-11 rounded-lg border border-[var(--border)] px-3 text-sm font-semibold text-[var(--primary)]">
               매장 공유
             </button>
+            <button type="button" onClick={() => setOrderBackupOpen(true)}
+              className="min-h-11 rounded-lg border border-[var(--border)] px-3 text-sm font-semibold text-[var(--primary)]">
+              로컬 주문 백업
+            </button>
             {connectionProblem !== 'offline' && (
               <button type="button" onClick={() => connectionRecovery.current.retry?.()} disabled={connectionRetrying}
                 className="min-h-11 rounded-lg border border-[var(--border)] px-3 text-sm font-semibold text-[var(--primary)] disabled:opacity-60">
@@ -1493,6 +1515,7 @@ export default function App() {
         </div>
       )}
       {storeShareOpen && <StoreShareModal share={storeShare} address={storeShareAddress(storeShareHost)} onClose={() => setStoreShareOpen(false)} />}
+      {orderBackupOpen && <OrderBackupModal backup={orderBackup} onClose={() => setOrderBackupOpen(false)} />}
       {emergencyOrdersOpen && (
         <EmergencyOrdersModal online={supabaseConnected && !connectionProblem} cartInUse={cart.length > 0}
           onReview={reviewEmergencyOrder} onChange={refreshEmergencyOrderCount} onClose={() => setEmergencyOrdersOpen(false)} />
