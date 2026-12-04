@@ -16,7 +16,8 @@ const pageTitles = {
   admin: '관리자',
 };
 
-export default function Header({ onMenuClick, currentPage, isOnline }) {
+export default function Header({ onMenuClick, currentPage, isOnline, connectionChecking }) {
+  const connectionDot = connectionChecking ? 'bg-[var(--warning)]' : isOnline ? 'bg-[var(--success)]' : 'bg-[var(--destructive)]';
   return (
     <header className="flex items-center h-14 px-4 border-b border-[var(--border)] bg-[var(--card)] no-print">
       <button
@@ -29,7 +30,7 @@ export default function Header({ onMenuClick, currentPage, isOnline }) {
       <h1 className="ml-2 md:ml-0 text-base font-bold">{pageTitles[currentPage] || 'MOVE MOTORS'}</h1>
       <div className="flex-1" />
       <div className="flex items-center gap-2 md:hidden">
-        <div className={`w-2 h-2 rounded-full ${isOnline ? 'bg-[var(--success)]' : 'bg-[var(--destructive)]'}`} />
+        <div className={`w-2 h-2 rounded-full ${connectionDot}`} />
       </div>
     </header>
   );

@@ -28,11 +28,13 @@ try {
   await context.addInitScript(() => sessionStorage.setItem('pos_current_page', 'pos'));
   const page = await context.newPage();
   await page.clock.install();
-  await page.goto('http://127.0.0.1:5191/pos-calculator-web/');
+  await page.goto(process.env.POS_TEST_URL || 'http://127.0.0.1:5191/pos-calculator-web/');
   const serverWarning = page.getByText('서버 연결이 원활하지 않습니다', { exact: true });
   const offlineWarning = page.getByText('인터넷 연결이 끊겼습니다', { exact: true });
   const retryButton = page.getByRole('button', { name: '지금 다시 확인', exact: true });
   const banner = page.getByText('저장 결과가 불확실한 작업은 중복 처리하기 전에 내역을 확인해 주세요.', { exact: true });
+  await page.getByRole('status').filter({ hasText: '서버 데이터 불러오는 중' }).waitFor();
+  assert.equal(await serverWarning.isVisible(), false, '장애 안내 전에는 로딩 상태만 표시한다');
   await serverWarning.waitFor();
   await retryButton.waitFor();
   assert.ok(snapshots >= 1);

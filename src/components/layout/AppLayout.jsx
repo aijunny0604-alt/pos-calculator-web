@@ -6,7 +6,7 @@ import MobileNav from './MobileNav';
 // 자체 레이아웃(sticky header, 패딩)을 관리하는 페이지
 const fullScreenPages = ['pos', 'orders', 'customers', 'saved-carts', 'stock', 'shipping', 'burnway-stock', 'ai-order', 'ai-analytics', 'smartstore'];
 
-export default function AppLayout({ children, persistentContent, currentPage, onNavigate, isOnline, orderCount = 0, savedCartCount = 0, shippingCount = 0, smartstoreCount = 0 }) {
+export default function AppLayout({ children, persistentContent, currentPage, onNavigate, isOnline, connectionChecking, orderCount = 0, savedCartCount = 0, shippingCount = 0, smartstoreCount = 0 }) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const isFullScreen = fullScreenPages.includes(currentPage);
 
@@ -49,7 +49,7 @@ export default function AppLayout({ children, persistentContent, currentPage, on
     <div className={`move-app flex h-[100dvh] overflow-hidden bg-[var(--background)] ${currentPage === 'ai-analytics' ? 'movis-shell' : ''}`}>
       {/* Desktop Sidebar */}
       <aside className="move-sidebar hidden md:flex md:w-64 md:flex-col border-r border-[var(--border)] bg-[var(--card)]">
-        <Sidebar currentPage={currentPage} onNavigate={onNavigate} isOnline={isOnline} orderCount={orderCount} savedCartCount={savedCartCount} shippingCount={shippingCount} smartstoreCount={smartstoreCount} />
+        <Sidebar currentPage={currentPage} onNavigate={onNavigate} isOnline={isOnline} connectionChecking={connectionChecking} orderCount={orderCount} savedCartCount={savedCartCount} shippingCount={shippingCount} smartstoreCount={smartstoreCount} />
       </aside>
 
       {/* Mobile Sidebar Overlay */}
@@ -61,6 +61,7 @@ export default function AppLayout({ children, persistentContent, currentPage, on
               currentPage={currentPage}
               onNavigate={(page) => { onNavigate(page); setSidebarOpen(false); }}
               isOnline={isOnline}
+              connectionChecking={connectionChecking}
               orderCount={orderCount}
               savedCartCount={savedCartCount}
               shippingCount={shippingCount}
@@ -76,7 +77,7 @@ export default function AppLayout({ children, persistentContent, currentPage, on
           // 데스크탑에서 헤더 숨김 — 페이지 내부 큰 h1로 통일 (2026-05-12 사용자 요청)
           // 모바일은 햄버거 메뉴 위해 유지
           <div className="md:hidden">
-            <Header onMenuClick={() => setSidebarOpen(prev => !prev)} currentPage={currentPage} isOnline={isOnline} />
+            <Header onMenuClick={() => setSidebarOpen(prev => !prev)} currentPage={currentPage} isOnline={isOnline} connectionChecking={connectionChecking} />
           </div>
         )}
         <main className={`move-main flex-1 min-h-0 h-full overflow-y-auto scroll-smooth ${

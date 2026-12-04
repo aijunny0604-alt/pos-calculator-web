@@ -39,7 +39,7 @@ function CountBadge({ count, isActive }) {
   );
 }
 
-export default function Sidebar({ currentPage, onNavigate, isOnline, orderCount = 0, savedCartCount = 0, shippingCount = 0, smartstoreCount = 0 }) {
+export default function Sidebar({ currentPage, onNavigate, isOnline, connectionChecking, orderCount = 0, savedCartCount = 0, shippingCount = 0, smartstoreCount = 0 }) {
   const [showCalc, setShowCalc] = useState(false);
   const badgeMap = {
     orders: orderCount,
@@ -190,7 +190,7 @@ export default function Sidebar({ currentPage, onNavigate, isOnline, orderCount 
           {/* 도트 + 외곽 펄스 링 (온라인) / 깜빡임 (오프라인) — 2026-05-11 */}
           <div className="relative w-2 h-2 flex-shrink-0">
             <div
-              className={`absolute inset-0 rounded-full ${isOnline ? 'bg-[var(--success)]' : 'bg-[var(--destructive)] animate-connection-blink-red'}`}
+              className={`absolute inset-0 rounded-full ${connectionChecking ? 'bg-[var(--warning)]' : isOnline ? 'bg-[var(--success)]' : 'bg-[var(--destructive)] animate-connection-blink-red'}`}
             />
             {isOnline && (
               <span
@@ -199,8 +199,8 @@ export default function Sidebar({ currentPage, onNavigate, isOnline, orderCount 
               />
             )}
           </div>
-          <span className={isOnline ? '' : 'text-[var(--destructive)] font-semibold'}>
-            {isOnline ? '클라우드 연결됨' : '오프라인'}
+          <span className={isOnline || connectionChecking ? '' : 'text-[var(--destructive)] font-semibold'}>
+            {connectionChecking ? '연결 확인 중' : isOnline ? '클라우드 연결됨' : '오프라인'}
           </span>
         </div>
       </div>

@@ -38,6 +38,7 @@ import { storeShareAddress, storeShareSetupHost } from '@/lib/posStoreShare';
 import EmergencyOrdersModal from '@/components/EmergencyOrdersModal';
 import OrderBackupModal from '@/components/OrderBackupModal';
 import SupabaseRestartModal from '@/components/SupabaseRestartModal';
+import ServerConnectionFeedback from '@/components/ServerConnectionFeedback';
 import usePosOrderBackup from '@/hooks/usePosOrderBackup';
 import StoreShareModal from '@/components/StoreShareModal';
 import usePosStoreShare from '@/hooks/usePosStoreShare';
@@ -1528,9 +1529,10 @@ export default function App() {
   // ─── Render ───────────────────────────────────────────────────
   return (
     <>
-      {connectionProblem && !emergencyOrdersOpen && !storeShareOpen && !orderBackupOpen && !restartHelpOpen && (
+      <ServerConnectionFeedback problem={connectionProblem}
+        suppressed={emergencyOrdersOpen || storeShareOpen || orderBackupOpen || restartHelpOpen}>
         <div role="alert" aria-live="assertive" className="fixed top-3 left-1/2 z-[9999] w-[min(94vw,560px)] -translate-x-1/2 rounded-xl border px-4 py-3 shadow-lg" style={{ background:'var(--card)', color:'var(--foreground)', borderColor:'var(--warning)' }}>
-          <div className="font-bold">{connectionProblem === 'offline' ? '인터넷 연결이 끊겼습니다' : connectionProblem === 'checking' ? '데이터 연결을 확인하고 있습니다' : '서버 연결이 원활하지 않습니다'}</div>
+          <div className="font-bold">{connectionProblem === 'offline' ? '인터넷 연결이 끊겼습니다' : '서버 연결이 원활하지 않습니다'}</div>
           <p className="mt-1 text-sm leading-relaxed">{connectionProblem === 'offline' ? '인터넷이 다시 연결되면 주문과 재고를 자동으로 갱신합니다.' : supabaseConnected ? '최근에 불러온 데이터를 표시하고 있습니다. 서버가 응답하면 자동으로 갱신합니다.' : '서버가 응답하면 주문과 재고를 자동으로 불러옵니다.'}</p>
           <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
             <p className="text-xs">저장 결과가 불확실한 작업은 중복 처리하기 전에 내역을 확인해 주세요.</p>
@@ -1560,7 +1562,7 @@ export default function App() {
             )}
           </div>
         </div>
-      )}
+      </ServerConnectionFeedback>
       {storeShareOpen && <StoreShareModal share={storeShare} address={storeShareAddress(storeShareHost)} onClose={() => setStoreShareOpen(false)} />}
       {orderBackupOpen && <OrderBackupModal backup={orderBackup} onClose={() => setOrderBackupOpen(false)} />}
       {restartHelpOpen && <SupabaseRestartModal onClose={() => setRestartHelpOpen(false)} />}
@@ -1574,6 +1576,7 @@ export default function App() {
         currentPage={currentPage}
         onNavigate={setCurrentPage}
         isOnline={supabaseConnected && !connectionProblem}
+        connectionChecking={connectionProblem === 'checking'}
         orderCount={todayOrderCount}
         savedCartCount={savedCartCount}
         shippingCount={shippingCount}
