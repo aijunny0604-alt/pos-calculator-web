@@ -18,6 +18,8 @@ const AGE_COLOR = {
   ok: 'var(--muted-foreground)',
 };
 
+const REFRESH_MS = 5 * 60_000;
+
 export default function PurchaseStatusWidget({ setCurrentPage }) {
   const [pos, setPos] = useState(null); // null=로딩, []=없음
   // 🚨 getPurchaseOrders는 실패 시 null을 준다. 이걸 []로 뭉개면 미입고가 쌓여 있어도
@@ -26,19 +28,31 @@ export default function PurchaseStatusWidget({ setCurrentPage }) {
 
   useEffect(() => {
     let alive = true;
-    (async () => {
-      const rows = await supabase.getPurchaseOrders();
-      if (!alive) return;
-      if (Array.isArray(rows)) { setPos(rows); setFailed(false); }
-      else { setPos([]); setFailed(true); }
-    })();
-    // 다른 기기/탭에서 발주 입고 처리하면 반영되게 가벼운 폴링(5분)
-    const t = setInterval(async () => {
-      const rows = await supabase.getPurchaseOrders();
-      if (!alive) return;
-      if (Array.isArray(rows)) { setPos(rows); setFailed(false); } // 실패 시엔 직전 값 유지
-    }, 5 * 60 * 1000);
-    return () => { alive = false; clearInterval(t); };
+    let loading = false;
+    let attempted = false;
+    let nextReadAt = 0;
+    const refresh = async () => {
+      if (document.hidden || !navigator.onLine || loading || Date.now() < nextReadAt) return;
+      loading = true;
+      nextReadAt = Date.now() + REFRESH_MS;
+      try {
+        const rows = await supabase.getPurchaseOrders();
+        if (!alive) return;
+        if (Array.isArray(rows)) { setPos(rows); setFailed(false); }
+        else if (!attempted) { setPos([]); setFailed(true); }
+        attempted = true;
+      } finally { loading = false; }
+    };
+    void refresh();
+    const timer = setInterval(refresh, REFRESH_MS);
+    document.addEventListener('visibilitychange', refresh);
+    window.addEventListener('online', refresh);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', refresh);
+      window.removeEventListener('online', refresh);
+    };
   }, []);
 
   const s = useMemo(() => {

@@ -137,10 +137,6 @@ export default function App() {
     return () => { window.removeEventListener('pointerdown', unlock); window.removeEventListener('keydown', unlock); };
   }, []);
 
-  // ─── API 호출 쓰로틀링 (egress 최적화) ─────────────────────
-  const lastFetchRef = useRef(0);
-  const FETCH_THROTTLE_MS = 30000; // 30초
-
   // ─── POS state ────────────────────────────────────────────────
   const [cart, setCart] = useState([]);
 
@@ -443,8 +439,13 @@ export default function App() {
   useEffect(() => {
     if (!supabaseConnected) return;
     let orderRevision = 0, cartsRevision = 0;
-    let lastFullRefreshAt = Date.now();
-    let fullRefreshInFlight = false;
+    let lastHistoryRefreshAt = Date.now();
+    let lastCartsRefreshAt = Date.now();
+    let lastDirectoryAttemptAt = Date.now();
+    let lastSnapshotAttemptAt = 0;
+    let snapshotInFlight = false;
+    let historyInFlight = false;
+    let disposed = false;
     let realtimeReady = false;
     let latestOrdersCheckAt = 0;
     let ordersCheckInFlight = false;
@@ -468,14 +469,14 @@ export default function App() {
 
     // 실시간 연결이 끊긴 동안의 주문도 확인한다.
     const refreshOrdersSafely = () => {
-      if (connectionRecovery.current.active || !navigator.onLine || ordersCheckInFlight ||
+      if (disposed || connectionRecovery.current.active || !navigator.onLine || historyInFlight || ordersCheckInFlight ||
         Date.now() - latestOrdersCheckAt < (realtimeReady ? 120_000 : 30_000)) return;
       latestOrdersCheckAt = Date.now();
       ordersCheckInFlight = true;
       const revisionAtStart = orderRevision;
       const startOfToday = new Date(`${getTodayKST()}T00:00:00+09:00`).toISOString();
       supabase.getOrdersSince(startOfToday).then((d) => {
-        if (!d || connectionRecovery.current.active || revisionAtStart !== orderRevision) return;
+        if (!d || disposed || connectionRecovery.current.active || revisionAtStart !== orderRevision) return;
         captureOrderBackup(d, startOfToday);
         setOrderReadAt(Date.now());
         const arrivals = orderArrivals.current.scan(d, customersRef.current);
@@ -486,51 +487,70 @@ export default function App() {
         setOrders(rows => d.reduce((current, row) => mergePosChange(current, { eventType: 'UPDATE', new: row }, formatOrder, true), rows));
       }).finally(() => { ordersCheckInFlight = false; });
     };
-    const pollInterval = setInterval(refreshOrdersSafely, 30000);
-    const refreshFullSnapshot = async () => {
-      if (fullRefreshInFlight || connectionRecovery.current.active) return;
-      fullRefreshInFlight = true;
+    const refreshSnapshots = async (woke = false) => {
+      const now = Date.now();
+      if (disposed || snapshotInFlight || connectionRecovery.current.active || !navigator.onLine ||
+        now - lastSnapshotAttemptAt < 30_000) return;
+      const readHistory = !ordersCheckInFlight && now - lastHistoryRefreshAt >= (realtimeReady ? 30 * 60_000 : 5 * 60_000);
+      const readCarts = now - lastCartsRefreshAt >= (woke && !realtimeReady ? 60_000 : 5 * 60_000);
+      if (!readHistory && !readCarts) return;
+      lastSnapshotAttemptAt = now;
+      snapshotInFlight = true;
+      historyInFlight = readHistory;
       const revisionAtStart = orderRevision;
       const cartsRevisionAtStart = cartsRevision;
+      const previous = coreData.current;
       try {
-        const [ordersSnapshot, cartsSnapshot] = await Promise.all([supabase.getOrders(), supabase.getSavedCarts()]);
-        if (connectionRecovery.current.active) return;
-        if (ordersSnapshot && revisionAtStart === orderRevision) {
-          captureOrderBackup(ordersSnapshot);
-          setOrders(ordersSnapshot.map(formatOrder));
-          setOrderReadAt(Date.now());
+        const [ordersSnapshot, cartsSnapshot] = await Promise.all([
+          readHistory ? supabase.getOrders() : null,
+          readCarts ? supabase.getSavedCarts() : null,
+        ]);
+        if (disposed || connectionRecovery.current.active) return;
+        if (ordersSnapshot) {
+          lastHistoryRefreshAt = Date.now();
+          if (revisionAtStart === orderRevision && coreData.current.orders === previous.orders) {
+            captureOrderBackup(ordersSnapshot);
+            setOrders(ordersSnapshot.map(formatOrder));
+            setOrderReadAt(Date.now());
+          }
         }
-        if (cartsSnapshot && cartsRevisionAtStart === cartsRevision) setSavedCarts(cartsSnapshot);
-        if (ordersSnapshot && cartsSnapshot) lastFullRefreshAt = Date.now();
-      } finally { fullRefreshInFlight = false; }
-    };
-    const cartsInterval = setInterval(() => { if (!document.hidden) refreshFullSnapshot(); }, 300000);
-
-    // 탭 포커스 복귀 시 갱신 (30초 쓰로틀링 적용)
-    const handleVisibility = () => {
-      if (!document.hidden) {
-        const needsFullRefresh = Date.now() - lastFullRefreshAt >= 300000;
-        if (needsFullRefresh) refreshFullSnapshot();
-        // 배지는 쓰로틀 밖에서 먼저 — 얼어 있던 탭이 깨어난 직후가 제일 낡은 시점이다
-        refreshSmartstoreCount();
-        if (connectionRecovery.current.active) return;
-        const now = Date.now();
-        if (now - lastFetchRef.current < FETCH_THROTTLE_MS) return;
-        lastFetchRef.current = now;
-        refreshOrdersSafely();
-        supabase.getProducts().then((d) => !connectionRecovery.current.active && d?.length > 0 && setProducts(d));
-        supabase.getCustomers().then((d) => !connectionRecovery.current.active && d && setCustomers(d));
-        if (!needsFullRefresh) {
-          const cartsRevisionAtStart = cartsRevision;
-          supabase.getSavedCarts().then((d) => { if (d && !connectionRecovery.current.active && cartsRevisionAtStart === cartsRevision) setSavedCarts(d); });
+        if (cartsSnapshot) {
+          lastCartsRefreshAt = Date.now();
+          if (cartsRevisionAtStart === cartsRevision && coreData.current.savedCarts === previous.savedCarts) setSavedCarts(cartsSnapshot);
         }
+      } finally {
+        snapshotInFlight = false;
+        historyInFlight = false;
       }
+    };
+    const pollInterval = setInterval(() => {
+      if (!document.hidden) void refreshSnapshots();
+      refreshOrdersSafely();
+    }, 30_000);
+
+    // 탭 복귀 시에도 데이터 종류별 갱신 주기를 적용한다.
+    const handleVisibility = () => {
+      if (document.hidden || !navigator.onLine) return;
+      void refreshSmartstoreCount();
+      if (connectionRecovery.current.active) return;
+      void refreshSnapshots(true);
+      refreshOrdersSafely();
+      const now = Date.now();
+      if (now - lastDirectoryAttemptAt < (realtimeReady ? 5 * 60_000 : 60_000)) return;
+      lastDirectoryAttemptAt = now;
+      const previous = coreData.current;
+      supabase.getProducts().then(d => {
+        if (!disposed && !connectionRecovery.current.active && d?.length && coreData.current.products === previous.products) setProducts(d);
+      });
+      supabase.getCustomers().then(d => {
+        if (!disposed && !connectionRecovery.current.active && d && coreData.current.customers === previous.customers) setCustomers(d);
+      });
     };
     document.addEventListener('visibilitychange', handleVisibility);
 
     return () => {
+      disposed = true;
       clearInterval(pollInterval);
-      clearInterval(cartsInterval);
       document.removeEventListener('visibilitychange', handleVisibility);
       stopRealtime();
     };
