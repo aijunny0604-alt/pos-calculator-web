@@ -388,6 +388,7 @@ export default function SmartStoreOrders({
   setCurrentPage,
   refreshCustomers,
   onPendingCountChange,
+  serverConnected = true,
 }) {
   // 착불/선불 정규화 (네이버 → ShippingLabel 형식)
   const normalizeDeliveryPayType = (policy) => {
@@ -489,7 +490,7 @@ export default function SmartStoreOrders({
   const [catalogOpen, setCatalogOpen] = useState(false);
   const [financeOpen, setFinanceOpen] = useState(false);
   const [salesOpen, setSalesOpen] = useState(false);
-  const soldOutMonitor = useStoreSoldOutAlerts();
+  const soldOutMonitor = useStoreSoldOutAlerts(serverConnected);
   const requestCatalogSync = async () => {
     setCatalogSyncing(true);
     try {
@@ -1573,7 +1574,7 @@ export default function SmartStoreOrders({
 
       {/* Sync 모니터링 위젯 */}
       <div className="px-3 sm:px-4 pt-3">
-        <SyncMonitorWidget showToast={showToast} />
+        <SyncMonitorWidget showToast={showToast} connected={serverConnected} />
       </div>
 
       {/* 상단 위젯 접기/펼치기 토글 */}

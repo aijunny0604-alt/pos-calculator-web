@@ -26,7 +26,7 @@ function readHistory() {
   }
 }
 
-export default function ServerHealthCard({ connected, connectionProblem, lastOrderReadAt, onOpenOrderBackup }) {
+export default function ServerHealthCard({ connected, connectionProblem, lastOrderReadAt, onOpenOrderBackup, onOpenRestart }) {
   const inputId = useId();
   const [history, setHistory] = useState(readHistory);
   const [input, setInput] = useState('');
@@ -78,10 +78,12 @@ export default function ServerHealthCard({ connected, connectionProblem, lastOrd
           {lastOrderReadAt && <p className="mt-1 text-xs text-[var(--muted-foreground)]">
             마지막 주문 조회 성공 {timeFormatter.format(lastOrderReadAt)}
           </p>}
-          <button type="button" onClick={onOpenOrderBackup}
-            className="mt-2 min-h-11 rounded-lg border border-[var(--border)] px-3 text-sm font-semibold text-[var(--primary)] hover:bg-[var(--accent)]">
-            로컬 주문 백업
-          </button>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <button type="button" onClick={onOpenOrderBackup}
+              className="min-h-11 rounded-lg border border-[var(--border)] px-3 text-sm font-semibold text-[var(--primary)] hover:bg-[var(--accent)]">로컬 주문 백업</button>
+            <button type="button" onClick={onOpenRestart}
+              className="min-h-11 rounded-lg border border-[var(--border)] px-3 text-sm font-semibold text-[var(--primary)] hover:bg-[var(--accent)]">Supabase 재시작</button>
+          </div>
         </div>
         <div>
           <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">

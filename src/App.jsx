@@ -37,6 +37,7 @@ import { cacheEmergencyCatalog, prepareEmergencyCart, readEmergencyDrafts, remov
 import { storeShareAddress, storeShareSetupHost } from '@/lib/posStoreShare';
 import EmergencyOrdersModal from '@/components/EmergencyOrdersModal';
 import OrderBackupModal from '@/components/OrderBackupModal';
+import SupabaseRestartModal from '@/components/SupabaseRestartModal';
 import usePosOrderBackup from '@/hooks/usePosOrderBackup';
 import StoreShareModal from '@/components/StoreShareModal';
 import usePosStoreShare from '@/hooks/usePosStoreShare';
@@ -90,6 +91,7 @@ export default function App() {
   const [connectionRetrying, setConnectionRetrying] = useState(false);
   const [emergencyOrdersOpen, setEmergencyOrdersOpen] = useState(false);
   const [orderBackupOpen, setOrderBackupOpen] = useState(false);
+  const [restartHelpOpen, setRestartHelpOpen] = useState(false);
   const orderBackup = usePosOrderBackup();
   const captureOrderBackup = orderBackup.capture;
   const [emergencyOrderCount, setEmergencyOrderCount] = useState(() => readEmergencyDrafts().length);
@@ -409,22 +411,32 @@ export default function App() {
   // 탭 복귀가 핵심 — 크롬이 백그라운드 탭 타이머를 얼려서 폴링만 믿으면
   // 안 보는 사이 들어온 주문이 배지에 안 잡힌다 (2026-07-22 사고).
   const [smartstoreCount, setSmartstoreCount] = useState(0);
+  const smartstoreCheck = useRef({ pending: false, nextAt: 0 });
   const refreshSmartstoreCount = useCallback(async () => {
+    const check = smartstoreCheck.current;
+    if (!navigator.onLine || check.pending || Date.now() < check.nextAt) return;
+    check.pending = true;
     try {
       // 배지 카운트는 isOrderPending 판정만 하므로 필요한 컬럼만 (raw_payload 제외 → 폴링 가볍게)
-      const list = await supabase.getExternalOrders({ limit: 200, select: 'id,order_status,internal_order_id,naver_dispatch_succeeded_at' });
+      const list = await supabase.getExternalOrders({ limit: 200, select: 'id,order_status,internal_order_id,naver_dispatch_succeeded_at', strict: true });
       // 결제완료/발주확인 등 아직 처리 안 한 주문 (배송중/종결 제외). 옛 미처리 주문도 포함.
       setSmartstoreCount((list || []).filter((o) => isOrderPending(o)).length);
+      check.nextAt = Date.now() + 15_000;
     } catch (e) {
       // 조용히 삼키면 배지가 0인 게 "주문 없음"인지 "조회 실패"인지 구분이 안 된다
       console.warn('스마트스토어 배지 갱신 실패:', e);
+      check.nextAt = Date.now() + 120_000;
+    } finally {
+      check.pending = false;
     }
   }, []);
 
   useEffect(() => {
     refreshSmartstoreCount();
     const interval = setInterval(refreshSmartstoreCount, 60000);
-    return () => clearInterval(interval);
+    const onOnline = () => { smartstoreCheck.current.nextAt = 0; void refreshSmartstoreCount(); };
+    window.addEventListener('online', onOnline);
+    return () => { clearInterval(interval); window.removeEventListener('online', onOnline); };
   }, [refreshSmartstoreCount]);
 
   // ─── Supabase real-time WebSocket ─────────────────────────────
@@ -433,6 +445,9 @@ export default function App() {
     let orderRevision = 0, cartsRevision = 0;
     let lastFullRefreshAt = Date.now();
     let fullRefreshInFlight = false;
+    let realtimeReady = false;
+    let latestOrdersCheckAt = 0;
+    let ordersCheckInFlight = false;
 
     // The SDK registers postgres_changes and handles heartbeat/reconnection.
     const stopRealtime = subscribePosChanges(supabaseClient, (table, payload) => {
@@ -449,11 +464,14 @@ export default function App() {
       else if (table === 'customers') setCustomers(rows => mergePosChange(rows, payload));
       else if (table === 'saved_carts') { cartsRevision++; setSavedCarts(rows => mergePosChange(rows, payload, undefined, true)); }
       else if (table === 'ai_learning') setAiLearningData(rows => mergePosChange(rows, payload));
-    });
+    }, status => { realtimeReady = status === 'SUBSCRIBED'; });
 
     // 실시간 연결이 끊긴 동안의 주문도 확인한다.
     const refreshOrdersSafely = () => {
-      if (connectionRecovery.current.active) return;
+      if (connectionRecovery.current.active || !navigator.onLine || ordersCheckInFlight ||
+        Date.now() - latestOrdersCheckAt < (realtimeReady ? 120_000 : 30_000)) return;
+      latestOrdersCheckAt = Date.now();
+      ordersCheckInFlight = true;
       const revisionAtStart = orderRevision;
       const startOfToday = new Date(`${getTodayKST()}T00:00:00+09:00`).toISOString();
       supabase.getOrdersSince(startOfToday).then((d) => {
@@ -466,7 +484,7 @@ export default function App() {
           showToast(arrivals.length === 1 ? `새 업체 주문 · ${arrivals[0].customer_name || '일반고객'}` : `새 업체 주문 ${arrivals.length}건`, 'success');
         }
         setOrders(rows => d.reduce((current, row) => mergePosChange(current, { eventType: 'UPDATE', new: row }, formatOrder, true), rows));
-      });
+      }).finally(() => { ordersCheckInFlight = false; });
     };
     const pollInterval = setInterval(refreshOrdersSafely, 30000);
     const refreshFullSnapshot = async () => {
@@ -1142,6 +1160,7 @@ export default function App() {
             connectionProblem={connectionProblem}
             lastOrderReadAt={orderReadAt}
             onOpenOrderBackup={() => setOrderBackupOpen(true)}
+            onOpenRestart={() => setRestartHelpOpen(true)}
             setCurrentPage={setCurrentPage}
             onViewOrder={(order, list) => { setDetailDirection(0); setDetailOrderList(list || []); setSelectedOrder(order); }}
             onUpdateOrder={handleUpdateOrder}
@@ -1406,6 +1425,7 @@ export default function App() {
               setCurrentPage={setCurrentPage}
               refreshCustomers={refreshCustomers}
               onPendingCountChange={setSmartstoreCount}
+              serverConnected={supabaseConnected && !connectionProblem}
             />
           </Suspense>
         );
@@ -1471,6 +1491,7 @@ export default function App() {
             connectionProblem={connectionProblem}
             lastOrderReadAt={orderReadAt}
             onOpenOrderBackup={() => setOrderBackupOpen(true)}
+            onOpenRestart={() => setRestartHelpOpen(true)}
             setCurrentPage={setCurrentPage}
             onViewOrder={(order) => setSelectedOrder(order)}
             onUpdateOrder={handleUpdateOrder}
@@ -1487,7 +1508,7 @@ export default function App() {
   // ─── Render ───────────────────────────────────────────────────
   return (
     <>
-      {connectionProblem && !emergencyOrdersOpen && !storeShareOpen && !orderBackupOpen && (
+      {connectionProblem && !emergencyOrdersOpen && !storeShareOpen && !orderBackupOpen && !restartHelpOpen && (
         <div role="alert" aria-live="assertive" className="fixed top-3 left-1/2 z-[9999] w-[min(94vw,560px)] -translate-x-1/2 rounded-xl border px-4 py-3 shadow-lg" style={{ background:'var(--card)', color:'var(--foreground)', borderColor:'var(--warning)' }}>
           <div className="font-bold">{connectionProblem === 'offline' ? '인터넷 연결이 끊겼습니다' : connectionProblem === 'checking' ? '데이터 연결을 확인하고 있습니다' : '서버 연결이 원활하지 않습니다'}</div>
           <p className="mt-1 text-sm leading-relaxed">{connectionProblem === 'offline' ? '인터넷이 다시 연결되면 주문과 재고를 자동으로 갱신합니다.' : supabaseConnected ? '최근에 불러온 데이터를 표시하고 있습니다. 서버가 응답하면 자동으로 갱신합니다.' : '서버가 응답하면 주문과 재고를 자동으로 불러옵니다.'}</p>
@@ -1506,16 +1527,23 @@ export default function App() {
               로컬 주문 백업
             </button>
             {connectionProblem !== 'offline' && (
+              <>
               <button type="button" onClick={() => connectionRecovery.current.retry?.()} disabled={connectionRetrying}
                 className="min-h-11 rounded-lg border border-[var(--border)] px-3 text-sm font-semibold text-[var(--primary)] disabled:opacity-60">
                 {connectionRetrying ? '연결 확인 중…' : '지금 다시 확인'}
               </button>
+              {connectionProblem === 'server' && <button type="button" onClick={() => setRestartHelpOpen(true)}
+                className="min-h-11 rounded-lg border border-[var(--border)] px-3 text-sm font-semibold text-[var(--primary)]">
+                Supabase 재시작
+              </button>}
+              </>
             )}
           </div>
         </div>
       )}
       {storeShareOpen && <StoreShareModal share={storeShare} address={storeShareAddress(storeShareHost)} onClose={() => setStoreShareOpen(false)} />}
       {orderBackupOpen && <OrderBackupModal backup={orderBackup} onClose={() => setOrderBackupOpen(false)} />}
+      {restartHelpOpen && <SupabaseRestartModal onClose={() => setRestartHelpOpen(false)} />}
       {emergencyOrdersOpen && (
         <EmergencyOrdersModal online={supabaseConnected && !connectionProblem} cartInUse={cart.length > 0}
           onReview={reviewEmergencyOrder} onChange={refreshEmergencyOrderCount} onClose={() => setEmergencyOrdersOpen(false)} />
@@ -1557,6 +1585,7 @@ export default function App() {
             ⚠️ 제품주문(pos) 화면은 우측 장바구니가 fixed w-[400px]로 떠 있어서(MainPOS:886)
                띠가 그 아래로 깔려 버튼이 가린다 → MainPOS 본문과 동일하게 pr 보정 */}
         <ReservationAlertBar
+          carts={savedCarts}
           onGoToCarts={() => setCurrentPage('saved-carts')}
           reserveRightGutter={currentPage === 'pos'}
         />

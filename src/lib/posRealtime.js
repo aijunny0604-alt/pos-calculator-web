@@ -1,11 +1,11 @@
 export const POS_REALTIME_TABLES = ['orders', 'products', 'customers', 'saved_carts', 'ai_learning'];
 
-export function subscribePosChanges(client, onChange) {
+export function subscribePosChanges(client, onChange, onStatus) {
   const channel = client.channel('pos_core_data');
   for (const table of POS_REALTIME_TABLES) {
     channel.on('postgres_changes', {event: '*', schema: 'public', table}, payload => onChange(table, payload));
   }
-  channel.subscribe();
+  channel.subscribe(onStatus);
   return () => client.removeChannel(channel);
 }
 

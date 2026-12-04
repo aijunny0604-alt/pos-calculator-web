@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { validateCoreData, fetchPosJSON } from '../src/lib/posConnection.js';
+import { validateCoreData, fetchPosJSON, fetchPosRows } from '../src/lib/posConnection.js';
 
 test('empty successful lists are valid; null failed reads are not online', () => {
   assert.doesNotThrow(() => validateCoreData([], [], [], []));
@@ -16,6 +16,23 @@ test('GET has a deadline and failed reads are not silently retried', async () =>
     return new Response('unavailable', {status: 503});
   }), /503/);
   assert.equal(calls, 1);
+});
+
+test('pagination without an exact count crosses shorter PostgREST pages', async () => {
+  const offsets = [];
+  const rows = await fetchPosRows('https://example.test/rest/v1/external_products?order=id.asc', {
+    confirmEndWithoutCount: true,
+  }, async (url, options) => {
+    const offset = Number(new URL(url).searchParams.get('offset'));
+    offsets.push(offset);
+    assert.equal(options.confirmEndWithoutCount, undefined);
+    assert.equal(options.headers?.Prefer, undefined);
+    const pages = { 0: ['A', 'B'], 2: ['C'], 3: [] };
+    const ranges = { 0: '0-1/*', 2: '2-2/*', 3: '*/*' };
+    return new Response(JSON.stringify(pages[offset]), { headers: { 'Content-Range': ranges[offset] } });
+  });
+  assert.deepEqual(offsets, [0, 2, 3]);
+  assert.deepEqual(rows, ['A', 'B', 'C']);
 });
 test('writes preserve caller options and are never retried on network failure', async () => {
   const options = {method: 'POST', body: '{}'}; let calls = 0;

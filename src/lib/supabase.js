@@ -79,6 +79,8 @@ async function postAudit(entry) {
 }
 
 // Supabase API
+let storeCatalogRequest = null;
+
 export const supabase = {
   // 주문 변경 이력 조회 (최신순) — 특정 주문 또는 전체
   async getOrderAuditLog(orderId, limit = 100) {
@@ -1280,22 +1282,58 @@ export const supabase = {
 
   // ===== 외부 마켓플레이스 주문 (네이버 스마트스토어 등) =====
   // select 옵션 — 배지 카운트 등 가벼운 용도는 필요한 컬럼만 받아 raw_payload(큰 JSONB) 전송 회피.
-  async getExternalOrders({ provider, status, limit = 100, select } = {}) {
+  async getExternalOrders({ provider, status, limit = 100, select, strict = false } = {}) {
     try {
       let url = `${SUPABASE_URL}/rest/v1/external_orders?order=received_at.desc&limit=${limit}`;
       if (select) url += `&select=${select}`;
       if (provider) url += `&provider=eq.${provider}`;
       if (status) url += `&order_status=eq.${status}`;
       return await fetchJSON(url, { headers });
-    } catch (e) { console.error('getExternalOrders:', e); return []; }
+    } catch (e) { if (strict) throw e; console.error('getExternalOrders:', e); return []; }
   },
   // 조회 실패를 빈 목록으로 바꾸지 않는다. 화면에서 기존 목록을 유지하며 재시도를 안내한다.
   async getStoreMonitorOrders() {
     return fetchStoreMonitorOrders(SUPABASE_URL, headers);
   },
+  async getNaverSyncHealth() {
+    const rows = await fetchJSON(`${SUPABASE_URL}/rest/v1/external_sync_logs?provider=eq.naver&status=in.(success,no-changes,failed,no-token)&select=started_at,finished_at,status&order=started_at.desc,id.desc&limit=20`, { headers });
+    if (!Array.isArray(rows)) throw new Error('Invalid sync history');
+    const lastSuccess = rows.find(row => row.status === 'success' || row.status === 'no-changes');
+    return { lastCompleted: rows[0], lastSuccessAt: lastSuccess?.finished_at || lastSuccess?.started_at };
+  },
+  async getNaverSyncDailyStats() {
+    const checkedAt = Date.now();
+    const since = new Date(checkedAt - 24 * 60 * 60 * 1000).toISOString();
+    const options = { headers, confirmEndWithoutCount: true };
+    const orderParams = new URLSearchParams({
+      select: 'received_at,naver_confirm_succeeded_at,naver_confirm_attempted_at,naver_confirm_error',
+      or: `(received_at.gte.${since},naver_confirm_succeeded_at.gte.${since},naver_confirm_attempted_at.gte.${since})`,
+      order: 'id.asc',
+    });
+    const [logs, orders, items] = await Promise.all([
+      fetchPosRows(`${SUPABASE_URL}/rest/v1/external_sync_logs?provider=eq.naver&started_at=gte.${since}&select=status&order=id.asc`, options),
+      fetchPosRows(`${SUPABASE_URL}/rest/v1/external_orders?${orderParams}`, options),
+      fetchPosRows(`${SUPABASE_URL}/rest/v1/external_order_items?created_at=gte.${since}&select=match_status&order=id.asc`, options),
+    ]);
+    const success = logs.filter(row => ['success', 'no-changes'].includes(row.status)).length;
+    const last24hTotal = success + logs.filter(row => ['failed', 'no-token'].includes(row.status)).length;
+    const inRange = timestamp => Date.parse(timestamp) >= checkedAt - 24 * 60 * 60 * 1000;
+    const matchedItems24h = items.filter(item => item.match_status === 'matched').length;
+    return {
+      checkedAt,
+      last24hTotal,
+      successRate: last24hTotal ? Math.round(100 * success / last24hTotal) : null,
+      newOrders24h: orders.filter(order => inRange(order.received_at)).length,
+      confirmOk24h: orders.filter(order => inRange(order.naver_confirm_succeeded_at)).length,
+      confirmFail24h: orders.filter(order => inRange(order.naver_confirm_attempted_at) && /max-retry|permanent-4xx/i.test(order.naver_confirm_error || '')).length,
+      totalItems24h: items.length,
+      matchedItems24h,
+      matchRate24h: items.length ? Math.round(100 * matchedItems24h / items.length) : null,
+    };
+  },
   // 기간 매출은 최근 200건 모니터링과 별도로 전체 페이지를 조회한다.
   async getStoreSalesOrders(start, end) {
-    return fetchPosRows(storeSalesOrdersUrl(SUPABASE_URL, start, end), { headers: { ...headers, Prefer: 'count=exact' } });
+    return fetchPosRows(storeSalesOrdersUrl(SUPABASE_URL, start, end), { headers, confirmEndWithoutCount: true });
   },
   async getStoreDispatchStates(ids) {
     return fetchStoreDispatchStates(SUPABASE_URL, headers, ids);
@@ -1303,7 +1341,11 @@ export const supabase = {
   // 네이버 스토어(엠파츠) 상품 카탈로그 — sync.js가 채운 external_products (MOVIS 검색용)
   async getStoreCatalog() {
     // 관리 화면은 일부 페이지나 조회 실패를 정상 빈 목록으로 표시하지 않는다.
-    return fetchPosRows(`${SUPABASE_URL}/rest/v1/external_products?select=channel_product_no,origin_product_no,name,status_type,sale_price,seller_management_code,category_name,options,option_count,synced_at&order=channel_product_no.asc`, { headers: { ...headers, Prefer: 'count=exact' } });
+    if (!storeCatalogRequest) {
+      storeCatalogRequest = fetchPosRows(`${SUPABASE_URL}/rest/v1/external_products?select=channel_product_no,origin_product_no,name,status_type,sale_price,seller_management_code,category_name,options,option_count,synced_at&order=channel_product_no.asc`, { headers, confirmEndWithoutCount: true })
+        .finally(() => { storeCatalogRequest = null; });
+    }
+    return storeCatalogRequest;
   },
   async getExternalProducts({ limit = 5000 } = {}) {
     try {

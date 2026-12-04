@@ -23,6 +23,7 @@ export default function Dashboard({
   connectionProblem,
   lastOrderReadAt,
   onOpenOrderBackup,
+  onOpenRestart,
   setCurrentPage,
   onViewOrder,
   onUpdateOrder,
@@ -125,7 +126,7 @@ export default function Dashboard({
         </div>
         <ConnectionBanner isOnline={supabaseConnected} />
       </div>
-      <ServerHealthCard connected={supabaseConnected} connectionProblem={connectionProblem} lastOrderReadAt={lastOrderReadAt} onOpenOrderBackup={onOpenOrderBackup} />
+      <ServerHealthCard connected={supabaseConnected} connectionProblem={connectionProblem} lastOrderReadAt={lastOrderReadAt} onOpenOrderBackup={onOpenOrderBackup} onOpenRestart={onOpenRestart} />
 
       {/* ===== 핵심 지표 — 한 그리드 4열 2행으로 정렬 (돈 4개 / 운영 4개). 이전엔 4+3 분리라 카드가 어긋나 보였음 ===== */}
       {/* 1행: 돈 흐름 */}

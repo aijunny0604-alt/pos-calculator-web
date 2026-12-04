@@ -4,39 +4,64 @@ import { supabase, supabaseClient } from '@/lib/supabase';
 import SupplierModal from '@/components/purchase/SupplierModal';
 import { SOLD_OUT_ALERT_KEY, readSoldOutState, updateSoldOutState, writeSoldOutState } from '@/lib/storeSoldOutAlerts';
 
+const FULL_REFRESH_MS = 5 * 60 * 1000;
+
 // 스토어 화면을 떠나도 같은 브라우저에서 마지막 확인 상태와 미확인 알림을 보존한다.
-export function useStoreSoldOutAlerts() {
+export function useStoreSoldOutAlerts(connected = true) {
   const stateRef = useRef(null);
   if (!stateRef.current) stateRef.current = readSoldOutState();
   const [pending, setPending] = useState(() => stateRef.current.pending);
   const [failed, setFailed] = useState(false);
   const [checkedAt, setCheckedAt] = useState(null);
   const alive = useRef(false), running = useRef(false);
+  const lastFullRefresh = useRef(0);
+  const applyRows = useCallback(rows => {
+    const next = updateSoldOutState(stateRef.current, rows);
+    stateRef.current = next;
+    writeSoldOutState(next);
+    setPending(next.pending);
+    setCheckedAt(new Date());
+    setFailed(false);
+  }, []);
   const refresh = useCallback(async () => {
-    if (running.current) return;
+    if (!connected || !navigator.onLine || running.current) return;
     running.current = true;
     try {
       const rows = await supabase.getStoreCatalog();
       if (!Array.isArray(rows)) throw new Error('상품 목록 조회 실패');
       if (!alive.current) return;
-      const next = updateSoldOutState(stateRef.current, rows);
-      stateRef.current = next;
-      writeSoldOutState(next);
-      setPending(next.pending);
-      setCheckedAt(new Date());
-      setFailed(false);
+      lastFullRefresh.current = Date.now();
+      applyRows(rows);
     } catch { if (alive.current) setFailed(true); }
     finally { running.current = false; }
-  }, []);
+  }, [connected, applyRows]);
   useEffect(() => {
+    if (!connected) return;
     alive.current = true;
     refresh();
-    const timer = setInterval(() => { if (!document.hidden) refresh(); }, 30000);
-    const onVisible = () => { if (!document.hidden) refresh(); };
+    const timer = setInterval(() => { if (!document.hidden) refresh(); }, FULL_REFRESH_MS);
+    const onVisible = () => { if (!document.hidden && Date.now() - lastFullRefresh.current >= FULL_REFRESH_MS) refresh(); };
     let realtimeTimer;
+    let productTimer;
+    const changedProducts = new Map();
     const onCatalogChanged = () => { clearTimeout(realtimeTimer); realtimeTimer = setTimeout(refresh, 1200); };
+    const onProductChanged = ({ eventType, new: row }) => {
+      if (eventType === 'DELETE') return;
+      if (!row?.channel_product_no || !row.synced_at || !row.status_type ||
+        !Object.prototype.hasOwnProperty.call(row, 'options')) {
+        if (!document.hidden && Date.now() - lastFullRefresh.current >= FULL_REFRESH_MS) onCatalogChanged();
+        return;
+      }
+      changedProducts.set(String(row.channel_product_no), row);
+      if (productTimer) return;
+      productTimer = setTimeout(() => {
+        productTimer = undefined;
+        applyRows([...changedProducts.values()]);
+        changedProducts.clear();
+      }, 500);
+    };
     const channel = supabaseClient.channel('store-sold-out-alerts')
-      .on('postgres_changes', { event:'*', schema:'public', table:'external_products' }, onCatalogChanged)
+      .on('postgres_changes', { event:'*', schema:'public', table:'external_products' }, onProductChanged)
       .subscribe();
     const onStorage = event => {
       if (event.key !== SOLD_OUT_ALERT_KEY && event.key !== null) return;
@@ -46,8 +71,8 @@ export function useStoreSoldOutAlerts() {
     document.addEventListener('visibilitychange', onVisible);
     window.addEventListener('storage', onStorage);
     window.addEventListener('store-catalog-changed', onCatalogChanged);
-    return () => { alive.current = false; clearInterval(timer); clearTimeout(realtimeTimer); supabaseClient.removeChannel(channel); document.removeEventListener('visibilitychange', onVisible); window.removeEventListener('storage', onStorage); window.removeEventListener('store-catalog-changed', onCatalogChanged); };
-  }, [refresh]);
+    return () => { alive.current = false; clearInterval(timer); clearTimeout(realtimeTimer); clearTimeout(productTimer); supabaseClient.removeChannel(channel); document.removeEventListener('visibilitychange', onVisible); window.removeEventListener('storage', onStorage); window.removeEventListener('store-catalog-changed', onCatalogChanged); };
+  }, [connected, refresh, applyRows]);
   const acknowledge = useCallback(() => {
     const next = { ...stateRef.current, pending: [] };
     stateRef.current = next;

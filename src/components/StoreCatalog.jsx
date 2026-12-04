@@ -70,7 +70,7 @@ export default function StoreCatalog({ onBack, onSync, syncing, showToast }) {
   useEffect(() => {
     alive.current = true;
     load();
-    const timer = setInterval(() => { if (!document.hidden) load(); }, 30000);
+    const timer = setInterval(() => { if (!document.hidden && navigator.onLine) load(); }, 5 * 60 * 1000);
     return () => { alive.current = false; clearInterval(timer); };
   }, [load]);
   useEffect(() => { setVisible(40); }, [query, filter]);

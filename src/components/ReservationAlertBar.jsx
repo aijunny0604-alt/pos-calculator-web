@@ -1,6 +1,5 @@
-import { useState, useEffect, useMemo, useCallback } from 'react';
-import { Bell, X, Clock, AlertTriangle } from 'lucide-react';
-import { supabase } from '@/lib/supabase';
+import { useState, useEffect, useMemo } from 'react';
+import { Bell, Clock, AlertTriangle } from 'lucide-react';
 import { getTodayKST } from '@/lib/utils';
 
 // 예약일 알림 띠 — 저장된 장바구니의 배송 예정일이 오늘(또는 지났는데)인데 아직 주문으로 안 넘긴 건을 상기시킨다.
@@ -14,7 +13,6 @@ import { getTodayKST } from '@/lib/utils';
 
 const SNOOZE_KEY = 'pos_reservation_snooze_until';
 const SNOOZE_MS = 30 * 60 * 1000; // 30분
-const POLL_MS = 5 * 60 * 1000;    // 5분마다 재확인 (스누즈 해제 시점 반영 + 다른 기기 변경 반영)
 
 // 주문으로 안 넘어간 상태들 — 저장 장바구니에 남아 있으면 전부 "아직 주문 안 됨"
 // (완료된 건은 장바구니에서 사라지므로 상태값으로 거를 필요는 없지만, 명시적으로 남겨둠)
@@ -27,25 +25,23 @@ const writeSnooze = (until) => {
   try { localStorage.setItem(SNOOZE_KEY, String(until)); } catch {}
 };
 
-export default function ReservationAlertBar({ onGoToCarts, reserveRightGutter = false }) {
-  const [carts, setCarts] = useState([]);
+export default function ReservationAlertBar({ carts = [], onGoToCarts, reserveRightGutter = false }) {
   const [snoozeUntil, setSnoozeUntil] = useState(readSnooze);
-  const [tick, setTick] = useState(0); // 스누즈 만료를 렌더에 반영시키는 트리거
-
-  const load = useCallback(async () => {
-    const rows = await supabase.getSavedCarts();
-    if (Array.isArray(rows)) setCarts(rows);
-  }, []);
+  const [today, setToday] = useState(getTodayKST);
 
   useEffect(() => {
-    load();
-    const t = setInterval(() => { load(); setTick((n) => n + 1); }, POLL_MS);
-    return () => clearInterval(t);
-  }, [load]);
+    const dayTimer = setInterval(() => setToday(getTodayKST()), 60_000);
+    return () => clearInterval(dayTimer);
+  }, []);
+  useEffect(() => {
+    const remaining = snoozeUntil - Date.now();
+    if (remaining <= 0) return;
+    const timer = setTimeout(() => setSnoozeUntil(0), remaining);
+    return () => clearTimeout(timer);
+  }, [snoozeUntil]);
 
   // 예약일이 오늘이거나 지났는데 아직 장바구니에 남아 있는 건
   const due = useMemo(() => {
-    const today = getTodayKST();
     return (carts || [])
       .filter((c) => {
         const d = c.delivery_date;
@@ -53,9 +49,9 @@ export default function ReservationAlertBar({ onGoToCarts, reserveRightGutter = 
         if (!PENDING_STATUSES.includes(c.status)) return false;
         return String(d) <= today; // 당일 + 지난 건
       })
-      .map((c) => ({ ...c, overdue: String(c.delivery_date) < getTodayKST() }))
+      .map((c) => ({ ...c, overdue: String(c.delivery_date) < today }))
       .sort((a, b) => String(a.delivery_date).localeCompare(String(b.delivery_date)));
-  }, [carts]);
+  }, [carts, today]);
 
   const snoozed = snoozeUntil > Date.now();
   if (!due.length || snoozed) return null;

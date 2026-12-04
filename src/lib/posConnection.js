@@ -37,6 +37,7 @@ export async function fetchPosJSON(url, options = {}, fetcher = fetch) {
 
 // PostgREST 기본 응답 상한으로 오래된 거래/입금이 조용히 빠지지 않게 페이지를 끝까지 읽는다.
 export async function fetchPosRows(url, options = {}, fetcher = fetch) {
+  const { confirmEndWithoutCount = false, ...requestOptions } = options;
   const parsed = new URL(url);
   const requestedLimit = Number(parsed.searchParams.get('limit')) || Infinity;
   let offset = Number(parsed.searchParams.get('offset')) || 0;
@@ -46,9 +47,11 @@ export async function fetchPosRows(url, options = {}, fetcher = fetch) {
     parsed.searchParams.set('limit', String(size));
     parsed.searchParams.set('offset', String(offset));
     let total = null;
-    const page = await fetchPosJSON(parsed.toString(), options, async (...args) => {
+    let contentRange = null;
+    const page = await fetchPosJSON(parsed.toString(), requestOptions, async (...args) => {
       const response = await fetcher(...args);
-      const suffix = response.headers.get('content-range')?.split('/')[1];
+      contentRange = response.headers.get('content-range');
+      const suffix = contentRange?.split('/')[1];
       if (suffix && suffix !== '*') total = Number(suffix);
       return response;
     });
@@ -58,7 +61,7 @@ export async function fetchPosRows(url, options = {}, fetcher = fetch) {
       break;
     }
     rows.push(...page); offset += page.length;
-    if (total != null ? offset >= total : page.length < size) break;
+    if (total != null ? offset >= total : (!confirmEndWithoutCount || !contentRange) && page.length < size) break;
   }
   return rows;
 }
