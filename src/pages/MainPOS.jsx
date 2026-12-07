@@ -24,6 +24,8 @@ import useVoiceOrder from '@/hooks/useVoiceOrder';
 // 제품 주의사항 강조 색상 (AdminPage FLAG_COLORS와 동기화)
 const FLAG_MAP = { red: '#ef4444', amber: '#f59e0b', blue: '#3b82f6', green: '#22c55e', purple: '#a78bfa' };
 
+const NAVER_AUTO_CATEGORY = '네이버 자동등록';
+
 export default function MainPOS({
   products: externalProducts = [],
   cart,
@@ -56,7 +58,7 @@ export default function MainPOS({
   const changeView=value=>{setCatalogView(value);try{localStorage.setItem('pos_catalog_view',value);}catch{}};
   const toggleFavorite=id=>setFavorites(prev=>{const key=String(id);const next=prev.includes(key)?prev.filter(x=>x!==key):[...prev,key];try{localStorage.setItem('pos_favorites',JSON.stringify(next));}catch{}return next;});
   const [searchTerm, setSearchTerm] = useState('');
-  const [selectedCategory, setSelectedCategory] = useState('전체');
+  const [categoryFilter, setSelectedCategory] = useState('전체');
   // ⚡ AI 검색 토글 — ON이면 오타/초성/동의어/치수흔들림 보정 + 관련도순 정렬 (로컬·즉시). 기본 ON
   const [aiSearch, setAiSearch] = useState(() => {
     try { return localStorage.getItem('pos_ai_product_search') !== '0'; } catch { return true; }
@@ -82,11 +84,16 @@ export default function MainPOS({
 
   // products를 hook 호출 전에 정의 (TDZ 방지 — Critical fix)
   const products = externalProducts; // 실제 목록이 비었을 때 과거 가격표를 판매 상품으로 표시하지 않는다.
+  // 연동이 복사한 소비자가는 도매 검색 후보로 사용하지 않는다.
+  const orderProducts = useMemo(
+    () => priceType === 'wholesale' ? products.filter(product => product.category !== NAVER_AUTO_CATEGORY) : products,
+    [products, priceType],
+  );
 
   // 음성 주문 — addToCart를 직접 넘기지 않고 ref 경유 (hook 순서 안전)
   const addToCartRef = useRef(null);
   const lastNonceRef = useRef(0);
-  const voiceOrder = useVoiceOrder({ products, addToCart: (...args) => addToCartRef.current?.(...args), showToast });
+  const voiceOrder = useVoiceOrder({ products: orderProducts, addToCart: (...args) => addToCartRef.current?.(...args), showToast });
 
   // 장바구니가 비워지면 주문확인 모달도 자동 닫기 (장바구니 저장 후 초기화 시)
   useEffect(() => {
@@ -109,8 +116,9 @@ export default function MainPOS({
   }, [autoOpenOrderConfirmNonce, cart.length]);
 
   const dynamicCategories = useMemo(() => {
-    return [...new Set(products.map(item => item.category))];
-  }, [products]);
+    return [...new Set(orderProducts.map(item => item.category))];
+  }, [orderProducts]);
+  const selectedCategory = dynamicCategories.includes(categoryFilter) ? categoryFilter : '전체';
 
   // Initialize all categories as expanded
   useEffect(() => {
@@ -125,20 +133,12 @@ export default function MainPOS({
 
   const filteredProducts = useMemo(() => {
     const q = searchTerm.trim();
-    const available=products.filter(p=>(!favoritesOnly || favorites.includes(String(p.id))) && (selectedCategory==='전체' || p.category===selectedCategory));
-    // ⚡ AI 검색 ON + 검색어 있음 → 관련도순(오타/초성/동의어/치수보정) 랭킹 후 카테고리 필터
-    if (aiSearch && q) {
-      let ranked = searchProductsRanked(q, available);
-      if (selectedCategory !== '전체') ranked = ranked.filter(p => p.category === selectedCategory);
-      return ranked;
-    }
-    // 기존 정확검색(부분일치/자모순서) — AI OFF 또는 검색어 없음
-    return available.filter(product => {
-      const matchesSearch = !searchTerm.trim() || catalogMatch(searchTerm, product.name);
-      const matchesCategory = selectedCategory === '전체' || product.category === selectedCategory;
-      return matchesSearch && matchesCategory;
-    });
-  }, [searchTerm, selectedCategory, products, aiSearch, favoritesOnly, favorites]);
+    const available = orderProducts.filter(product =>
+      (!favoritesOnly || favorites.includes(String(product.id))) &&
+      (selectedCategory === '전체' || product.category === selectedCategory));
+    if (aiSearch && q) return searchProductsRanked(q, available);
+    return q ? available.filter(product => catalogMatch(q, product.name)) : available;
+  }, [searchTerm, selectedCategory, orderProducts, aiSearch, favoritesOnly, favorites]);
 
   // 🎯 AI 검색 최상위 일치 제품 (관련도 1순위) — 가장 눈에 띄게 강조 + 정확일치 여부
   const topMatch = useMemo(() => {
@@ -289,11 +289,11 @@ export default function MainPOS({
       .sort((a, b) => b[1] - a[1])
       .slice(0, 8)
       .map(([key, qty]) => {
-        const p = products.find(pr => String(pr.id) === key || pr.name === key);
+        const p = orderProducts.find(pr => String(pr.id) === key || pr.name === key);
         return p ? { ...p, _freq: qty } : null;
       })
       .filter(Boolean);
-  }, [effectiveCustomer, orders, products]);
+  }, [effectiveCustomer, orders, orderProducts]);
 
   // 번들 추천 — 카트에 담긴 제품과 함께 자주 주문된 제품
   const bundleSuggestions = useMemo(() => {
@@ -314,11 +314,11 @@ export default function MainPOS({
       .sort((a, b) => b[1] - a[1])
       .slice(0, 5)
       .map(([key, count]) => {
-        const p = products.find(pr => String(pr.id) === key || pr.name === key);
+        const p = orderProducts.find(pr => String(pr.id) === key || pr.name === key);
         return p ? { ...p, _coCount: count } : null;
       })
       .filter(Boolean);
-  }, [cart, orders, products]);
+  }, [cart, orders, orderProducts]);
 
   const addToCart = (product) => {
     const baseStock = product.stock !== undefined ? product.stock : 50;
@@ -683,7 +683,7 @@ export default function MainPOS({
             </div>
           )}
           {!searchTerm && orders.length>0 && <details className="pos-repeat"><summary>최근 주문 다시 담기 <small>현재 상품 단가 적용</small></summary><div>{[...orders].sort((a,b)=>String(b.created_at||b.createdAt||'').localeCompare(String(a.created_at||a.createdAt||''))).slice(0,5).map(order=><button key={order.id} onClick={()=>{
-            const result=repeatOrderItems(order,products);
+            const result=repeatOrderItems(order,orderProducts);
             if(result.missing.length){showToast?.('현재 상품을 찾을 수 없는 항목이 있어 추가하지 않았습니다. 주문 내역에서 확인해주세요.','warning');return;}
             setCart(prev=>{const next=prev.map(i=>({...i}));for(const item of result.items){const found=next.find(i=>i.id===item.id);if(found)found.quantity+=item.quantity;else next.push(item);}return next;});
             showToast?.('현재 단가로 주문 목록에 추가했습니다. 수량과 재고를 확인해주세요.','success');
@@ -700,8 +700,8 @@ export default function MainPOS({
               {Object.entries(groupedProducts)
                 // 네이버 자동등록 제품은 검색 시 항상 맨 아래로 (사용자 요청 — 중요도 낮음)
                 .sort(([a], [b]) => {
-                  const aAuto = a === '네이버 자동등록';
-                  const bAuto = b === '네이버 자동등록';
+                  const aAuto = a === NAVER_AUTO_CATEGORY;
+                  const bAuto = b === NAVER_AUTO_CATEGORY;
                   return aAuto === bAuto ? 0 : aAuto ? 1 : -1;
                 })
                 .map(([category, categoryProducts]) => {
@@ -1288,7 +1288,7 @@ export default function MainPOS({
           onAddItem={addToCart}
           onReplaceItem={replaceItem}
           onUpdateItem={updateItem}
-          products={products}
+          products={orderProducts}
           initialCustomer={effectiveCustomer}
           customers={customers}
           onBack={() => {
@@ -1554,7 +1554,7 @@ export default function MainPOS({
             onClick={e => e.stopPropagation()}
           >
             <TextAnalyze
-              products={products}
+              products={orderProducts}
               onAddToCart={(newItems) => {
                 setCart(prev => {
                   const merged = [...prev];
