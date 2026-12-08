@@ -1,4 +1,5 @@
 import { fetchStoreMonitorOrders, fetchStoreDispatchStates } from './storeMonitorData.js';
+import { summarizeStoreSync } from './storeSyncHealth.js';
 import { storeSalesOrdersUrl } from './storeSales.js';
 import { positiveMoney, paymentRows } from './paymentSafety';
 import { isPersistedResult } from './movisReliability';
@@ -80,6 +81,8 @@ async function postAudit(entry) {
 
 // Supabase API
 let storeCatalogRequest = null;
+let naverSyncHealthRequest = null;
+let naverSyncHealthCache = null;
 
 export const supabase = {
   // 주문 변경 이력 조회 (최신순) — 특정 주문 또는 전체
@@ -1296,10 +1299,28 @@ export const supabase = {
     return fetchStoreMonitorOrders(SUPABASE_URL, headers);
   },
   async getNaverSyncHealth() {
-    const rows = await fetchJSON(`${SUPABASE_URL}/rest/v1/external_sync_logs?provider=eq.naver&status=in.(success,no-changes,failed,no-token)&select=started_at,finished_at,status&order=started_at.desc,id.desc&limit=20`, { headers });
-    if (!Array.isArray(rows)) throw new Error('Invalid sync history');
-    const lastSuccess = rows.find(row => row.status === 'success' || row.status === 'no-changes');
-    return { lastCompleted: rows[0], lastSuccessAt: lastSuccess?.finished_at || lastSuccess?.started_at };
+    if (naverSyncHealthCache && Date.now() < naverSyncHealthCache.until) return naverSyncHealthCache.summary;
+    if (!naverSyncHealthRequest) {
+      naverSyncHealthRequest = fetchJSON(`${SUPABASE_URL}/rest/v1/external_sync_logs?provider=eq.naver&status=in.(success,no-changes,failed,no-token)&select=id,started_at,finished_at,status&order=started_at.desc,id.desc&limit=20`, { headers })
+        .then(rows => {
+          if (!Array.isArray(rows)) throw new Error('Invalid sync history');
+          const summary = summarizeStoreSync(rows);
+          naverSyncHealthCache = { summary, until: Date.now() + 30_000 };
+          return summary;
+        }).finally(() => { naverSyncHealthRequest = null; });
+    }
+    return naverSyncHealthRequest;
+  },
+  async hasNaverInvalidAppStatus(logId) {
+    const query = new URLSearchParams({
+      id: `eq.${logId}`,
+      provider: 'eq.naver',
+      error_message: 'like.*auth.eapp-application.status.invalid*',
+      select: 'id',
+      limit: '1',
+    });
+    const rows = await fetchJSON(`${SUPABASE_URL}/rest/v1/external_sync_logs?${query}`, { headers });
+    return Array.isArray(rows) && rows.length > 0;
   },
   async getNaverSyncDailyStats() {
     const checkedAt = Date.now();

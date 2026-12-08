@@ -19,6 +19,7 @@ import QuickCalculator from '@/pages/QuickCalculator';
 import NotificationSettings from '@/pages/NotificationSettings';
 import CommandBar from '@/components/CommandBar';
 import StoreOrderAlerts, { playAlertSound, prepareAlertSound } from '@/components/StoreOrderAlerts';
+import StoreSyncAlert from '@/components/StoreSyncAlert';
 import ReservationAlertBar from '@/components/ReservationAlertBar';
 
 import ChunkErrorBoundary from '@/components/ChunkErrorBoundary';
@@ -1572,6 +1573,7 @@ export default function App() {
       )}
       {/* 전역 스토어 주문 알림 — 어느 페이지에서든 신규주문/취소 시 알림음+팝업+OS알림 */}
       <StoreOrderAlerts />
+      <StoreSyncAlert connected={supabaseConnected && !connectionProblem} />
       <AppLayout
         currentPage={currentPage}
         onNavigate={setCurrentPage}
