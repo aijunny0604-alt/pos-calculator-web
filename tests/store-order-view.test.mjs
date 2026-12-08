@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { getStoreOrderView, matchesStoreWidget, orderStage, isStoreAwaitingDispatch, storeOrderStatus, storeRefreshInterval } from '../src/lib/storeOrderView.js';
+import { getStoreOrderView, matchesStoreWidget, orderStage, isStoreAwaitingDispatch, storeOrderStatus, storeRefreshInterval, storeOrderDateRange } from '../src/lib/storeOrderView.js';
 
 const now = new Date(2026, 9, 21, 12).getTime();
 const today = new Date(2026, 9, 21, 10).toISOString();
@@ -8,6 +8,21 @@ const yesterday = new Date(2026, 9, 20, 10).toISOString();
 const range = { from: new Date(2026, 9, 21), to: new Date(2026, 9, 22) };
 const row = (id, status, extra = {}) => ({ id, provider: 'naver', buyer_name: id, received_at: today, order_status: status, ...extra });
 const options = { dateRange: range, now };
+
+test('어제는 한국시간 자정 기준으로 조회하며 발송 대기 표시를 유지한다', () => {
+  const dateRange = storeOrderDateRange('yesterday', '', '', '2026-01-01');
+  assert.equal(dateRange.from.toISOString(), '2025-12-30T15:00:00.000Z');
+  assert.equal(dateRange.to.toISOString(), '2025-12-31T15:00:00.000Z');
+  const orders = [
+    row('그제', 'shipped', { received_at: '2025-12-30T14:59:59.999Z' }),
+    row('어제 시작', 'shipped', { received_at: '2025-12-30T15:00:00.000Z' }),
+    row('어제 끝', 'shipped', { received_at: '2025-12-31T14:59:59.999Z' }),
+    row('오늘', 'shipped', { received_at: '2025-12-31T15:00:00.000Z' }),
+    row('이전 발송 대기', 'confirmed', { received_at: '2025-12-29T10:00:00.000Z' }),
+  ];
+  assert.deepEqual(getStoreOrderView(orders, { dateRange }).filtered.map(order => order.id),
+    ['어제 시작', '어제 끝', '이전 발송 대기']);
+});
 
 test('발송 대기 → 성공 → 배송중 배지와 단계/대기 숫자가 함께 바뀐다', () => {
   const waiting = row('배송', 'confirmed', { needs_naver_dispatch: true, naver_confirm_succeeded_at: today });

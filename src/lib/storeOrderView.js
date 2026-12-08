@@ -1,7 +1,22 @@
 import { isOrderTerminal, PAYMENT_PENDING_STATUSES } from './orderStatus.js';
 import { getClaimInfo } from './storeOrderSafety.js';
+import { getTodayKST, offsetDateKST } from './utils.js';
 
 export const ORDER_STEPS = ['결제완료', '발주확인', '발송', '배송중', '배송완료'];
+const presetDays = new Map([['today', 0], ['yesterday', -1], ['1w', -6], ['1m', -29], ['3m', -89]]);
+
+export function storeOrderDateRange(preset, dateFrom, dateTo, today = getTodayKST()) {
+  const midnight = date => new Date(`${date}T00:00:00+09:00`);
+  if (preset === 'custom' && dateFrom && dateTo) {
+    return { from: midnight(dateFrom), to: midnight(offsetDateKST(dateTo, 1)) };
+  }
+  const startDay = presetDays.get(preset);
+  if (startDay === undefined) return null;
+  return {
+    from: midnight(offsetDateKST(today, startDay)),
+    to: midnight(preset === 'yesterday' ? today : offsetDateKST(today, 1)),
+  };
+}
 
 // 대표 주문의 로컬 shipped 값보다 상품별 네이버 배송 상태가 앞설 수 있다.
 // 일부 상품만 완료된 경우 주문 전체를 완료로 올리지 않는다. 원본 DB 값은 수정하지 않는다.

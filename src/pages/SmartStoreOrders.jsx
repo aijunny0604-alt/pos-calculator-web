@@ -13,7 +13,7 @@ import { playAlertSound, isStoreAlertSoundOn, setStoreAlertSound } from '@/compo
 import { matchCustomer } from '@/lib/fuzzyMatch';
 import { findProductCandidates, searchProductChoices } from '@/lib/productMatch';
 import { isOrderDone, isOrderTerminal, isOrderPending, PAYMENT_PENDING_STATUSES } from '@/lib/orderStatus';
-import { ORDER_STEPS, orderStage, storeOrderStatus, isStoreOrderTerminal, getStoreOrderView, matchesStoreWidget, isStoreAwaitingDispatch } from '@/lib/storeOrderView';
+import { ORDER_STEPS, orderStage, storeOrderStatus, isStoreOrderTerminal, getStoreOrderView, matchesStoreWidget, isStoreAwaitingDispatch, storeOrderDateRange } from '@/lib/storeOrderView';
 import { NAVER_COURIERS as DELIVERY_COMPANIES, DEFAULT_COURIER_CODE } from '@/lib/naverCouriers';
 import { getClaimInfo, saveStoreQueue, validateStoreConversion } from '@/lib/storeOrderSafety';
 import SyncMonitorWidget from '@/components/SyncMonitorWidget';
@@ -29,13 +29,16 @@ import { storeRefreshInterval } from '@/lib/storeOrderView';
 import { mergePosChange } from '@/lib/posRealtime';
 import { orderPaymentTotal } from '@/lib/storeOrderAmount';
 import { animateModalFullscreen } from '@/lib/modalFullscreenMotion';
+import { getTodayKST } from '@/lib/utils';
 
 const fmtNum = (n) => Number(n || 0).toLocaleString('ko-KR');
+const storeDateFormatter = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'Asia/Seoul', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+});
 const fmtDate = (s) => {
   if (!s) return '-';
   try {
-    const d = new Date(s);
-    return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+    return storeDateFormatter.format(new Date(s)).replace(',', '');
   } catch { return s; }
 };
 // 송장번호 → 택배 배송조회 (네이버 통합검색 = 택배사 무관 범용, API 키 불필요)
@@ -453,7 +456,7 @@ export default function SmartStoreOrders({
   // 'none' | 'overdue' | 'dueDday' | 'dueD1' | 'autoPending' | 'newAfterConfirm' | 'cancel'
   const [widgetFilter, setWidgetFilter] = useState('none');
   // 날짜 조회 (네이버 관리자 페이지 스타일)
-  const [datePreset, setDatePreset] = useState('today'); // today | 1w | 1m | 3m | custom (기본=오늘)
+  const [datePreset, setDatePreset] = useState('today');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
   // 주문 검색 (이름/전화/주문번호/상품) + 정렬
@@ -772,23 +775,8 @@ export default function SmartStoreOrders({
     return () => { try { supabaseClient.removeChannel(ch); } catch {} };
   }, []);
 
-  // 날짜 조회 범위 계산 (KST 기준)
-  const dateRange = useMemo(() => {
-    const now = new Date();
-    const todayStart = new Date(now); todayStart.setHours(0, 0, 0, 0);
-    const tomorrowStart = new Date(todayStart); tomorrowStart.setDate(todayStart.getDate() + 1);
-    if (datePreset === 'today') return { from: todayStart, to: tomorrowStart };
-    if (datePreset === '1w') return { from: new Date(todayStart.getTime() - 6 * 24 * 3600 * 1000), to: tomorrowStart };
-    if (datePreset === '1m') return { from: new Date(todayStart.getTime() - 29 * 24 * 3600 * 1000), to: tomorrowStart };
-    if (datePreset === '3m') return { from: new Date(todayStart.getTime() - 89 * 24 * 3600 * 1000), to: tomorrowStart };
-    if (datePreset === 'custom' && dateFrom && dateTo) {
-      const f = new Date(dateFrom + 'T00:00:00');
-      const t = new Date(dateTo + 'T00:00:00');
-      t.setDate(t.getDate() + 1); // 종료일 전체를 포함하는 반개구간
-      return { from: f, to: t };
-    }
-    return null; // 전체
-  }, [datePreset, dateFrom, dateTo]);
+  const today = getTodayKST();
+  const dateRange = useMemo(() => storeOrderDateRange(datePreset, dateFrom, dateTo, today), [datePreset, dateFrom, dateTo, today]);
 
   const orderView = useMemo(() => getStoreOrderView(orders, {
     itemsByOrder, providerFilter, searchQuery, dateRange, statusFilter, widgetFilter, showCompleted,
@@ -1709,16 +1697,18 @@ export default function SmartStoreOrders({
       {/* 날짜 조회 (네이버 관리자 페이지 스타일) */}
       <div className="flex flex-wrap items-center gap-2 px-3 sm:px-4 pb-2">
         <span className="text-sm opacity-70 font-mono uppercase">조회기간</span>
-        <div className="flex rounded-lg border overflow-hidden" style={{ borderColor: 'var(--border)' }}>
+        <div className="flex flex-wrap rounded-lg border overflow-hidden" style={{ borderColor: 'var(--border)' }}>
           {[
             { v: 'today', label: '오늘' },
+            { v: 'yesterday', label: '어제' },
             { v: '1w', label: '1주일' },
             { v: '1m', label: '1개월' },
             { v: '3m', label: '3개월' },
             { v: 'all', label: '전체' },
           ].map((p) => (
-            <button key={p.v} onClick={() => { setWidgetFilter('none'); setDatePreset(p.v); }}
-              className="text-sm px-4 py-1.5 transition-colors"
+            <button key={p.v} type="button" aria-pressed={datePreset === p.v}
+              onClick={() => { setWidgetFilter('none'); setDatePreset(p.v); }}
+              className="whitespace-nowrap text-sm px-2.5 sm:px-4 py-1.5 transition-colors"
               style={{
                 background: datePreset === p.v ? 'var(--primary)' : 'var(--card)',
                 color: datePreset === p.v ? 'white' : 'var(--foreground)',
