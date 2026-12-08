@@ -13,6 +13,7 @@ const pageTitles = {
   shipping: '택배 송장',
   'burnway-stock': '번웨이 다운파이프',
   'ai-order': 'AI 주문 인식',
+  'system-diagnostics': '서버·API 오류',
   admin: '관리자',
 };
 

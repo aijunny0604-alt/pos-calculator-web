@@ -22,5 +22,6 @@ test('recovers with a newer success and distinguishes absent data from stale suc
   assert.equal(getStoreSyncIssue(summarizeStoreSync([record('no-changes'), record('failed', 5)]), true, now), null);
   assert.equal(getStoreSyncIssue(summarizeStoreSync([record('success', 14)]), false, now), null);
   assert.equal(getStoreSyncIssue(summarizeStoreSync([record('success', 15)]), false, now), 'stale');
+  assert.equal(getStoreSyncIssue(summarizeStoreSync([record('failed'), record('success', 15)]), false, now), 'stale');
   assert.equal(getStoreSyncIssue(summarizeStoreSync([]), false, now), null);
 });

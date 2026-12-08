@@ -5,6 +5,7 @@ import App from './App'
 import './index.css'
 import './styles/move-design.css'
 import { enableAppMotion } from './lib/appMotion.mjs'
+import { installDiagnostics } from './lib/systemDiagnostics.mjs'
 import StoreQrConnect from './components/StoreQrConnect'
 
 enableAppMotion()
@@ -19,6 +20,8 @@ Sentry.init({
     Sentry.replayIntegration(),
   ],
 })
+
+installDiagnostics()
 
 const storeQrCandidate = window.__moveStoreQrCandidate || ''
 delete window.__moveStoreQrCandidate

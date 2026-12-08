@@ -17,6 +17,6 @@ export function getStoreSyncIssue(summary, invalidApp = false, now = Date.now())
   if (status === 'no-token' || (status === 'failed' && invalidApp)) return 'auth';
   if (summary.repeatedFailure) return 'failed';
   const lastSuccess = Date.parse(summary.lastSuccessAt);
-  if (completedOk(status) && Number.isFinite(lastSuccess) && now - lastSuccess >= staleAfter) return 'stale';
+  if (Number.isFinite(lastSuccess) && now - lastSuccess >= staleAfter) return 'stale';
   return null;
 }

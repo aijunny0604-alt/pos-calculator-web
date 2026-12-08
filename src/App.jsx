@@ -20,6 +20,7 @@ import NotificationSettings from '@/pages/NotificationSettings';
 import CommandBar from '@/components/CommandBar';
 import StoreOrderAlerts, { playAlertSound, prepareAlertSound } from '@/components/StoreOrderAlerts';
 import StoreSyncAlert from '@/components/StoreSyncAlert';
+import SystemDiagnostics from '@/pages/SystemDiagnostics';
 import ReservationAlertBar from '@/components/ReservationAlertBar';
 
 import ChunkErrorBoundary from '@/components/ChunkErrorBoundary';
@@ -44,6 +45,7 @@ import usePosOrderBackup from '@/hooks/usePosOrderBackup';
 import StoreShareModal from '@/components/StoreShareModal';
 import usePosStoreShare from '@/hooks/usePosStoreShare';
 import { subscribePosChanges, mergePosChange } from '@/lib/posRealtime';
+import { realtimeDiagnostic, recordDiagnostic } from '@/lib/systemDiagnostics.mjs';
 import { exchangeOrderOrigins } from '@/lib/orderReturns';
 import { createOrderArrivalTracker } from '@/lib/orderArrival';
 import { priceData } from '@/lib/priceData';
@@ -467,7 +469,13 @@ export default function App() {
       else if (table === 'customers') setCustomers(rows => mergePosChange(rows, payload));
       else if (table === 'saved_carts') { cartsRevision++; setSavedCarts(rows => mergePosChange(rows, payload, undefined, true)); }
       else if (table === 'ai_learning') setAiLearningData(rows => mergePosChange(rows, payload));
-    }, status => { realtimeReady = status === 'SUBSCRIBED'; });
+    }, status => {
+      if (disposed) return;
+      realtimeReady = status === 'SUBSCRIBED';
+      if (realtimeReady) recordDiagnostic(realtimeDiagnostic, null);
+      if (status === 'CHANNEL_ERROR') recordDiagnostic(realtimeDiagnostic, 'REALTIME_ERROR');
+      if (status === 'TIMED_OUT') recordDiagnostic(realtimeDiagnostic, 'REALTIME_TIMEOUT');
+    });
 
     // 실시간 연결이 끊긴 동안의 주문도 확인한다.
     const refreshOrdersSafely = () => {
@@ -1486,6 +1494,9 @@ export default function App() {
           </Suspense>
         );
 
+      case 'system-diagnostics':
+        return <SystemDiagnostics />;
+
       case 'admin':
         return (
           <AdminPage
@@ -1531,12 +1542,16 @@ export default function App() {
   return (
     <>
       <ServerConnectionFeedback problem={connectionProblem}
-        suppressed={emergencyOrdersOpen || storeShareOpen || orderBackupOpen || restartHelpOpen}>
+        suppressed={currentPage === 'system-diagnostics' || emergencyOrdersOpen || storeShareOpen || orderBackupOpen || restartHelpOpen}>
         <div role="alert" aria-live="assertive" className="fixed top-3 left-1/2 z-[9999] w-[min(94vw,560px)] -translate-x-1/2 rounded-xl border px-4 py-3 shadow-lg" style={{ background:'var(--card)', color:'var(--foreground)', borderColor:'var(--warning)' }}>
           <div className="font-bold">{connectionProblem === 'offline' ? '인터넷 연결이 끊겼습니다' : '서버 연결이 원활하지 않습니다'}</div>
           <p className="mt-1 text-sm leading-relaxed">{connectionProblem === 'offline' ? '인터넷이 다시 연결되면 주문과 재고를 자동으로 갱신합니다.' : supabaseConnected ? '최근에 불러온 데이터를 표시하고 있습니다. 서버가 응답하면 자동으로 갱신합니다.' : '서버가 응답하면 주문과 재고를 자동으로 불러옵니다.'}</p>
           <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
             <p className="text-xs">저장 결과가 불확실한 작업은 중복 처리하기 전에 내역을 확인해 주세요.</p>
+            <button type="button" onClick={() => setCurrentPage('system-diagnostics')}
+              className="min-h-11 rounded-lg border border-[var(--border)] px-3 text-sm font-semibold text-[var(--primary)]">
+              오류 내역
+            </button>
             <button type="button" onClick={() => setEmergencyOrdersOpen(true)}
               className="min-h-11 rounded-lg border border-[var(--primary)] px-3 text-sm font-semibold text-[var(--primary)]">
               비상 주문
@@ -1573,7 +1588,8 @@ export default function App() {
       )}
       {/* 전역 스토어 주문 알림 — 어느 페이지에서든 신규주문/취소 시 알림음+팝업+OS알림 */}
       <StoreOrderAlerts />
-      <StoreSyncAlert connected={supabaseConnected && !connectionProblem} />
+      <StoreSyncAlert connected={supabaseConnected && !connectionProblem}
+        hidden={currentPage === 'system-diagnostics'} onOpenDiagnostics={() => setCurrentPage('system-diagnostics')} />
       <AppLayout
         currentPage={currentPage}
         onNavigate={setCurrentPage}

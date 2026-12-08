@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { AlertTriangle, ExternalLink, X } from 'lucide-react';
 import { getStoreSyncIssue } from '@/lib/storeSyncHealth';
 import { supabase } from '@/lib/supabase';
+import { invalidNaverApp, naverDiagnostic, recordDiagnostic, storeSyncCodes } from '@/lib/systemDiagnostics.mjs';
 
 const checkInterval = 120_000;
 const messages = {
@@ -11,7 +12,7 @@ const messages = {
 };
 const appCenter = 'https://apicenter.commerce.naver.com/ko/member/application/manage/list';
 
-export default function StoreSyncAlert({ connected }) {
+export default function StoreSyncAlert({ connected, hidden, onOpenDiagnostics }) {
   const [issue, setIssue] = useState(null);
   const [dismissed, setDismissed] = useState(null);
 
@@ -21,6 +22,7 @@ export default function StoreSyncAlert({ connected }) {
     let active = false;
     let nextCheck = 0;
     let authFailure;
+    let incident;
 
     const check = async () => {
       if (document.hidden || !navigator.onLine || active || Date.now() < nextCheck) return;
@@ -38,7 +40,19 @@ export default function StoreSyncAlert({ connected }) {
           }
         }
         if (disposed) return;
-        const kind = getStoreSyncIssue(summary, latest?.id === authFailure?.id && authFailure?.invalid);
+        const invalidApp = latest?.id === authFailure?.id && authFailure?.invalid;
+        const kind = getStoreSyncIssue(summary, invalidApp);
+        if (kind) {
+          const code = invalidApp ? invalidNaverApp : storeSyncCodes[kind];
+          const stamp = `${latest?.id}:${code}`;
+          if (incident !== stamp) {
+            recordDiagnostic(naverDiagnostic, code);
+            incident = stamp;
+          }
+        } else if (latest?.status === 'success' || latest?.status === 'no-changes') {
+          recordDiagnostic(naverDiagnostic, null);
+          incident = undefined;
+        }
         setIssue(kind);
         if (!kind) {
           authFailure = null;
@@ -63,7 +77,7 @@ export default function StoreSyncAlert({ connected }) {
     };
   }, [connected]);
 
-  if (!connected || !issue || dismissed === issue) return null;
+  if (hidden || !connected || !issue || dismissed === issue) return null;
 
   return (
     <section aria-label="스마트스토어 연동 알림"
@@ -80,12 +94,20 @@ export default function StoreSyncAlert({ connected }) {
           <X size={17} aria-hidden="true" />
         </button>
       </div>
-      {issue === 'auth' && (
-        <a href={appCenter} target="_blank" rel="noreferrer"
-          className="ml-7 mt-1 inline-flex min-h-11 items-center gap-1.5 rounded-md text-sm font-semibold text-[var(--primary)] hover:underline">
-          네이버 앱 상태 확인 <ExternalLink size={14} aria-hidden="true" />
-        </a>
-      )}
+      <div className="ml-7 mt-1 flex flex-wrap items-center gap-x-4">
+        {onOpenDiagnostics && (
+          <button type="button" onClick={onOpenDiagnostics}
+            className="min-h-11 text-sm font-semibold text-[var(--primary)] hover:underline">
+            오류 내역
+          </button>
+        )}
+        {issue === 'auth' && (
+          <a href={appCenter} target="_blank" rel="noreferrer"
+            className="inline-flex min-h-11 items-center gap-1.5 rounded-md text-sm font-semibold text-[var(--primary)] hover:underline">
+            네이버 앱 상태 확인 <ExternalLink size={14} aria-hidden="true" />
+          </a>
+        )}
+      </div>
     </section>
   );
 }

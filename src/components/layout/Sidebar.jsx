@@ -1,4 +1,6 @@
-import { useState } from 'react';
+import { useState, useSyncExternalStore } from 'react';
+import { Activity } from 'lucide-react';
+import { getDiagnostics, subscribeDiagnostics } from '@/lib/systemDiagnostics.mjs';
 import { LayoutDashboard, ShoppingBag, ClipboardList, ShoppingCart, Users, Package, PackagePlus, Tags, HandCoins, Truck, Brain, Settings, Calculator, CircleDollarSign, FileText, Sparkles, Store, StickyNote } from 'lucide-react';
 import QuickCalculator from '@/pages/QuickCalculator';
 
@@ -19,6 +21,7 @@ const navItems = [
   { id: 'supplier-ledger', label: 'JSR 관리', icon: HandCoins },
   { id: 'ai-order', label: 'AI 주문 인식', icon: Brain },
   { id: 'smartstore', label: '스마트스토어 주문', icon: Store },
+  { id: 'system-diagnostics', label: '서버·API 오류', icon: Activity },
   { id: 'admin', label: '관리자', icon: Settings },
   // 🌟 MOVIS — 항상 맨 아래 (사용자 시선 끝점에 배치)
   { id: 'ai-analytics', label: 'MOVIS', icon: Sparkles, premium: true, sublabel: 'INTELLIGENCE' },
@@ -41,11 +44,13 @@ function CountBadge({ count, isActive }) {
 
 export default function Sidebar({ currentPage, onNavigate, isOnline, connectionChecking, orderCount = 0, savedCartCount = 0, shippingCount = 0, smartstoreCount = 0 }) {
   const [showCalc, setShowCalc] = useState(false);
+  const diagnostics = useSyncExternalStore(subscribeDiagnostics, getDiagnostics);
   const badgeMap = {
     orders: orderCount,
     'saved-carts': savedCartCount,
     shipping: shippingCount,
     smartstore: smartstoreCount,
+    'system-diagnostics': diagnostics.filter(row => row.recoveredAt == null).length,
   };
 
   return (

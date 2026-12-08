@@ -1,3 +1,5 @@
+import { diagnosticTarget, recordDiagnostic } from './systemDiagnostics.mjs';
+
 export function validateCoreData(orders, products, customers, carts) {
   if (![orders, products, customers, carts].every(Array.isArray)) {
     throw new Error('주문·상품·거래처·장바구니 자료를 모두 받지 못했습니다.');
@@ -17,6 +19,7 @@ export async function fetchPosJSON(url, options = {}, fetcher = fetch) {
   const controller = isRead && !options.signal ? new AbortController() : null;
   const timer = controller ? setTimeout(() => controller.abort(), 15000) : null;
   const monitored = coreRead(url, isRead);
+  const browserLocation = globalThis.window?.location?.href;
   try {
     const response = await fetcher(url, controller ? { ...options, signal: controller.signal } : options);
     if (!response.ok) {
@@ -24,7 +27,20 @@ export async function fetchPosJSON(url, options = {}, fetcher = fetch) {
       const body = await response.text();
       throw new Error(`API error: ${response.status} - ${body}`);
     }
-    const result = await response.json();
+    let result;
+    try {
+      result = await response.json();
+    } catch (error) {
+      if (browserLocation && error?.name === 'SyntaxError') {
+        const target = diagnosticTarget(url, options, browserLocation);
+        if (target) recordDiagnostic({ ...target, operation: `${target.operation} 응답 형식` }, 'RESPONSE_INVALID');
+      }
+      throw error;
+    }
+    if (browserLocation) {
+      const target = diagnosticTarget(url, options, browserLocation);
+      if (target) recordDiagnostic({ ...target, operation: `${target.operation} 응답 형식` }, null);
+    }
     if (monitored) reportConnectionResult('success', monitored);
     return result;
   } catch (error) {
