@@ -43,8 +43,6 @@ export const playAlertSound = (kind = 'order') => {
   } catch { /* 오디오 불가 무시 */ }
 };
 
-const fmt = (n) => Number(n || 0).toLocaleString('ko-KR');
-
 function osNotify(title, body, kind) {
   try {
     if ('Notification' in window && Notification.permission === 'granted') {
@@ -83,8 +81,9 @@ export default function StoreOrderAlerts() {
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'external_orders' }, (p) => {
         const o = p.new || {};
         if (isStoreAlertSoundOn()) playAlertSound('order');
-        osNotify('🛍️ 새 주문 도착!', `${o.buyer_name || '구매자'}${o.total_amount ? ` · ${fmt(o.total_amount)}원` : ''}`, 'order');
-        setEvent(previous => previous?.kind === 'cancel' ? previous : { kind: 'order', title: '🛍️ 새 주문 도착!', name: o.buyer_name || '구매자', sub: o.total_amount ? `${fmt(o.total_amount)}원` : '', ts: Date.now() });
+        const reference = o.provider_order_id ? `주문 #${o.provider_order_id}` : '';
+        osNotify('🛍️ 새 주문 도착!', [o.buyer_name || '구매자', reference].filter(Boolean).join(' · '), 'order');
+        setEvent(previous => previous?.kind === 'cancel' ? previous : { kind: 'order', title: '🛍️ 새 주문 도착!', name: o.buyer_name || '구매자', sub: reference, ts: Date.now() });
         window.dispatchEvent(new CustomEvent('external-orders-changed', { detail: p }));
       })
       .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'external_orders' }, (p) => {

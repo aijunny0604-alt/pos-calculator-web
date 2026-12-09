@@ -32,6 +32,11 @@ import { animateModalFullscreen } from '@/lib/modalFullscreenMotion';
 import { getTodayKST } from '@/lib/utils';
 
 const fmtNum = (n) => Number(n || 0).toLocaleString('ko-KR');
+const fmtPayment = amount => amount === null ? '금액 확인 필요' : `${fmtNum(amount)}원`;
+const sumPayments = (orders, itemsByOrder) => {
+  const amounts = orders.map(order => orderPaymentTotal(order, itemsByOrder[order.id] || []));
+  return amounts.some(amount => amount === null) ? null : amounts.reduce((sum, amount) => sum + amount, 0);
+};
 const storeDateFormatter = new Intl.DateTimeFormat('en-US', {
   timeZone: 'Asia/Seoul', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
 });
@@ -76,7 +81,7 @@ const buildOrderCopyText = (order, items = [], isCash = false) => {
     });
   }
   L.push('');
-  L.push(`💳 합계 ${fmtNum(orderPaymentTotal(order, items))}원 (${isCash ? '🚚 착불' : '💰 선불'})`);
+  L.push(`💳 합계 ${fmtPayment(orderPaymentTotal(order, items))} (${isCash ? '🚚 착불' : '💰 선불'})`);
   return L.join('\n');
 };
 
@@ -790,12 +795,12 @@ export default function SmartStoreOrders({
     const ts = (o) => { const t = new Date(o.received_at || 0).getTime(); return Number.isFinite(t) ? t : 0; };
     const recentDesc = (a, b) => ts(b) - ts(a);
     const sorted = [...matched].sort((a, b) => {
-      if (sortBy === 'amount') return Number(b.total_amount || 0) - Number(a.total_amount || 0) || recentDesc(a, b);
+      if (sortBy === 'amount') return (orderPaymentTotal(b, itemsByOrder[b.id] || []) ?? -1) - (orderPaymentTotal(a, itemsByOrder[a.id] || []) ?? -1) || recentDesc(a, b);
       if (sortBy === 'status') return stageRank(a) - stageRank(b) || recentDesc(a, b);
       return recentDesc(a, b);
     });
     return sorted;
-  }, [orderView, sortBy]);
+  }, [orderView, sortBy, itemsByOrder]);
 
   // 네이버 연동 로그 — orders(전 컬럼 로드됨)에서 발주확인/발송 API 결과를 이벤트로 추출.
   // 매장 PC sync.js가 external_orders에 기록한 succeeded_at/error/needs_* 필드 기반 (추가 쿼리 없음).
@@ -825,7 +830,7 @@ export default function SmartStoreOrders({
   // 조회 결과 요약 (현재 필터 적용 기준)
   const filteredSummary = useMemo(() => ({
     count: filtered.length,
-    sum: filtered.reduce((s, o) => s + orderPaymentTotal(o, itemsByOrder[o.id] || []), 0),
+    sum: sumPayments(filtered, itemsByOrder),
     pending: filtered.filter((o) => isStoreAwaitingDispatch(o, itemsByOrder[o.id] || [])).length,
     // 입금대기는 출고 모니터링에서 빠지므로(고객 미결제) 따로 세어 요약에 노출 — "2건인데 왜 1건?" 혼선 방지
     unpaid: filtered.filter((o) => PAYMENT_PENDING_STATUSES.has(o.order_status)).length,
@@ -847,7 +852,7 @@ export default function SmartStoreOrders({
       const track = its.map((i) => i.tracking_number).filter(Boolean).join(' / ');
       const statusLabel = STATUS_LABEL[storeOrderStatus(o, its)]?.label || o.order_status || '';
       return [fmtDate(o.received_at), o.buyer_name, o.buyer_phone, o.buyer_address, o.provider_order_id,
-        prod, orderPaymentTotal(o, its), statusLabel, o.delivery_policy_type || '', track].map(esc).join(',');
+        prod, orderPaymentTotal(o, its) ?? '금액 확인 필요', statusLabel, o.delivery_policy_type || '', track].map(esc).join(',');
     });
     const csv = '﻿' + [headers.map(esc).join(','), ...rows].join('\r\n'); // BOM = Excel 한글 깨짐 방지
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
@@ -879,7 +884,7 @@ export default function SmartStoreOrders({
     return {
       total: orderView.scoped.length,
       todayCount: todayOrders.length,
-      todayRevenue: todayOrders.reduce((sum, o) => sum + orderPaymentTotal(o, itemsByOrder[o.id] || []), 0),
+      todayRevenue: sumPayments(todayOrders, itemsByOrder),
       overdue: orderView.widgets.overdue,
       autoConfirmPending: orderView.widgets.autoPending,
       dispatchDueDday: orderView.widgets.dueDday,
@@ -1600,7 +1605,7 @@ export default function SmartStoreOrders({
         <KpiCard label="대기" value={stageCounts.stages[0]} accent="#ffaa00"
           hint="결제완료(발주확인 대기) 주문 보기"
           onClick={() => { setWidgetFilter('none'); setStatusFilter('s0'); }} />
-        <KpiCard label="오늘 접수 금액" value={`${fmtNum(stats.todayRevenue)}원`} small
+        <KpiCard label="오늘 접수 금액" value={fmtPayment(stats.todayRevenue)} small
           hint="취소·미결제 포함 주문액 · 기간 매출에서 상품 결제금액 확인"
           onClick={() => { setWidgetFilter(f => f === 'receivedToday' ? 'none' : 'receivedToday'); setStatusFilter('all'); setDatePreset('today'); }} />
       </div>
@@ -1817,7 +1822,7 @@ export default function SmartStoreOrders({
         <div className="mx-3 sm:mx-4 mb-2 flex flex-wrap items-center gap-x-4 gap-y-1 px-3 py-2 rounded-lg text-sm"
           style={{ background: 'var(--card)', border: '1px solid var(--border)' }}>
           <span>조회 <b>{filteredSummary.count}</b>건</span>
-          <span>합계 <b style={{ color: 'var(--primary)' }}>{fmtNum(filteredSummary.sum)}원</b></span>
+          <span>합계 <b style={{ color: 'var(--primary)' }}>{fmtPayment(filteredSummary.sum)}</b></span>
           {filteredSummary.pending > 0 && (
             <span style={{ color: '#ffb020' }}>처리대기 <b>{filteredSummary.pending}</b>건</span>
           )}
@@ -2016,7 +2021,7 @@ export default function SmartStoreOrders({
                   </div>
                   {/* 금액 + 네이버 수수료 (착불 표기는 배송 칸으로 이동) */}
                   <div className="text-right whitespace-nowrap flex-shrink-0">
-                    <div className="font-bold text-base" style={{ color: 'var(--primary)' }}>{fmtNum(orderPaymentTotal(order, itemsForOrder))}원</div>
+                    <div className="font-bold text-base" style={{ color: 'var(--primary)' }}>{fmtPayment(orderPaymentTotal(order, itemsForOrder))}</div>
                     {(() => {
                       const fees = computeNaverFees(itemsForOrder);
                       if (!fees.hasData || fees.totalFee === 0) return null;
@@ -2270,7 +2275,7 @@ export default function SmartStoreOrders({
                           {isCash ? '🚚 착불' : '💰 선불'}
                         </span>
                       </span>
-                      <span className="font-bold text-xl" style={{ color: 'var(--primary)' }}>{fmtNum(orderPaymentTotal(order, itemsForOrder))}원</span>
+                      <span className="font-bold text-xl" style={{ color: 'var(--primary)' }}>{fmtPayment(orderPaymentTotal(order, itemsForOrder))}</span>
                     </div>
                     {/* 💸 네이버 수수료 / 정산예정금액 */}
                     {(() => {
@@ -2672,7 +2677,7 @@ export default function SmartStoreOrders({
                 <div className="pt-2 border-t flex items-baseline justify-between" style={{ borderColor: 'var(--border)' }}>
                   <span className="text-sm opacity-70">합계</span>
                   <span className="text-2xl font-bold" style={{ color: 'var(--primary)' }}>
-                    {fmtNum(orderPaymentTotal(order, items))}원
+                    {fmtPayment(orderPaymentTotal(order, items))}
                   </span>
                 </div>
 
@@ -2965,7 +2970,7 @@ export default function SmartStoreOrders({
                       );
                     })()}
                     <span className="font-extrabold text-base tabular-nums flex-shrink-0" style={{ color: 'var(--primary)' }}>
-                      {fmtNum(dOrder.total_amount)}원
+                      {fmtPayment(orderPaymentTotal(dOrder, itemsByOrder[dOrder.id] || []))}
                     </span>
                   </div>
                   {dItemLabel && (
@@ -3120,7 +3125,7 @@ export default function SmartStoreOrders({
                   <div className="flex items-baseline justify-between gap-3 mb-1">
                     <span className="font-bold text-base truncate" style={{ color: 'var(--foreground)' }}>{visitReceiptOrder.buyer_name || '-'}</span>
                     <span className="font-extrabold text-base tabular-nums flex-shrink-0" style={{ color: 'var(--primary)' }}>
-                      {fmtNum(visitReceiptOrder.total_amount)}원
+                      {fmtPayment(orderPaymentTotal(visitReceiptOrder, itemsByOrder[visitReceiptOrder.id] || []))}
                     </span>
                   </div>
                   {vLabel && <div className="text-xs truncate mb-1" style={{ color: 'var(--muted-foreground)' }}>{vLabel}</div>}
@@ -3272,7 +3277,7 @@ export default function SmartStoreOrders({
                               </span>
                             );
                           })()}
-                          <span className="text-sm font-extrabold tabular-nums flex-shrink-0" style={{ color: 'var(--primary)' }}>{fmtNum(o.total_amount)}원</span>
+                          <span className="text-sm font-extrabold tabular-nums flex-shrink-0" style={{ color: 'var(--primary)' }}>{fmtPayment(orderPaymentTotal(o, itemsByOrder[o.id] || []))}</span>
                         </div>
                         <div className="text-[11px] font-mono truncate" style={{ color: 'var(--muted-foreground)' }}>#{o.provider_order_id}</div>
                         <div className="flex gap-2">
@@ -3379,7 +3384,7 @@ export default function SmartStoreOrders({
                 <div className="flex items-baseline justify-between gap-3 mb-1">
                   <span className="font-bold text-base truncate" style={{ color: 'var(--foreground)' }}>{cancelModalOrder.buyer_name || '구매자'}</span>
                   <span className="font-extrabold text-base tabular-nums flex-shrink-0" style={{ color: 'var(--primary)' }}>
-                    {fmtNum(cancelModalOrder.total_amount)}원
+                    {fmtPayment(orderPaymentTotal(cancelModalOrder, itemsByOrder[cancelModalOrder.id] || []))}
                   </span>
                 </div>
                 <div className="text-[11px] font-mono truncate" style={{ color: 'var(--muted-foreground)' }}>#{cancelModalOrder.provider_order_id}</div>
@@ -3727,12 +3732,12 @@ function parseNaverMeta(order, items = []) {
     if (!inflow && po0.inflowPath && po0.inflowPath !== 'null') inflow = po0.inflowPath;
     if (!sellerCode) sellerCode = po0.sellerProductCode;
   }
-  const total = Number(order?.total_amount || 0);
+  const total = orderPaymentTotal(order, items);
   // 입금자/받는사람 비교 기준을 컴팩트 배지(getReceiverName/buyer_name)와 일치시키기 위해 컬럼 폴백.
   const ordererName = ord.ordererName || order?.buyer_name || null;
   const receiverName = shipAddr?.name || order?.receiver_name || null;
   // 실수령액 = 네이버 정산예정금액(공식) 우선, 없으면 주문금액 − 전체수수료
-  const netAmount = hasSettlement ? settlement : (commission > 0 ? total - commission : null);
+  const netAmount = hasSettlement ? settlement : (commission > 0 && total !== null ? total - commission : null);
   return {
     commission,
     netAmount,
