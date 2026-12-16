@@ -16,7 +16,12 @@ function reportConnectionResult(result, resource) {
 // a disconnected write can already have committed on the server.
 export async function fetchPosJSON(url, options = {}, fetcher = fetch) {
   const isRead = !options.method || options.method.toUpperCase() === 'GET';
-  const controller = isRead && !options.signal ? new AbortController() : null;
+  const controller = isRead ? new AbortController() : null;
+  const cancel = () => controller?.abort();
+  if (controller && options.signal) {
+    if (options.signal.aborted) cancel();
+    else options.signal.addEventListener('abort', cancel, { once: true });
+  }
   const timer = controller ? setTimeout(() => controller.abort(), 15000) : null;
   const monitored = coreRead(url, isRead);
   const browserLocation = globalThis.window?.location?.href;
@@ -44,10 +49,11 @@ export async function fetchPosJSON(url, options = {}, fetcher = fetch) {
     if (monitored) reportConnectionResult('success', monitored);
     return result;
   } catch (error) {
-    if (monitored && (error.name === 'AbortError' || error instanceof TypeError)) reportConnectionResult('failure', monitored);
+    if (monitored && !options.signal?.aborted && (error.name === 'AbortError' || error instanceof TypeError)) reportConnectionResult('failure', monitored);
     throw error;
   } finally {
     if (timer !== null) clearTimeout(timer);
+    if (controller) options.signal?.removeEventListener('abort', cancel);
   }
 }
 

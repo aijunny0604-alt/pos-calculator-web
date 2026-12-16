@@ -18,6 +18,20 @@ test('GET has a deadline and failed reads are not silently retried', async () =>
   assert.equal(calls, 1);
 });
 
+test('조회기간을 바꾸면 진행 중이던 이전 조회와 후속 페이지 요청을 중단한다', async () => {
+  const controller = new AbortController();
+  let calls = 0;
+  const request = fetchPosRows('https://example.test/rest/v1/external_orders', {
+    signal: controller.signal,
+  }, async (_, { signal }) => {
+    calls++;
+    return new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason)));
+  });
+  controller.abort();
+  await assert.rejects(request, { name: 'AbortError' });
+  assert.equal(calls, 1);
+});
+
 test('pagination without an exact count crosses shorter PostgREST pages', async () => {
   const offsets = [];
   const rows = await fetchPosRows('https://example.test/rest/v1/external_products?order=id.asc', {

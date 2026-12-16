@@ -7,9 +7,9 @@ const today = new Date(2026, 9, 21, 10).toISOString();
 const yesterday = new Date(2026, 9, 20, 10).toISOString();
 const range = { from: new Date(2026, 9, 21), to: new Date(2026, 9, 22) };
 const row = (id, status, extra = {}) => ({ id, provider: 'naver', buyer_name: id, received_at: today, order_status: status, ...extra });
-const options = { dateRange: range, now };
+const options = { dateRange: range, now, activityMode: true };
 
-test('어제는 한국시간 자정 기준으로 조회하며 발송 대기 표시를 유지한다', () => {
+test('어제는 한국시간 자정 기준 접수 건만 표시하고 이전 미발송은 빠른 확인에 남긴다', () => {
   const dateRange = storeOrderDateRange('yesterday', '', '', '2026-01-01');
   assert.equal(dateRange.from.toISOString(), '2025-12-30T15:00:00.000Z');
   assert.equal(dateRange.to.toISOString(), '2025-12-31T15:00:00.000Z');
@@ -20,8 +20,35 @@ test('어제는 한국시간 자정 기준으로 조회하며 발송 대기 표�
     row('오늘', 'shipped', { received_at: '2025-12-31T15:00:00.000Z' }),
     row('이전 발송 대기', 'confirmed', { received_at: '2025-12-29T10:00:00.000Z' }),
   ];
-  assert.deepEqual(getStoreOrderView(orders, { dateRange }).filtered.map(order => order.id),
-    ['어제 시작', '어제 끝', '이전 발송 대기']);
+  const view = getStoreOrderView(orders, { dateRange });
+  assert.deepEqual(view.filtered.map(order => order.id), ['어제 시작', '어제 끝']);
+  assert.equal(view.widgets.needShip, 1);
+});
+
+test('직접 조회는 전체 상태를 포함하고 기간 밖 작업·클레임·검색 일치는 목록에 섞지 않는다', () => {
+  const orders = ['PAYED','confirmed','shipped','DELIVERING','DELIVERED','PURCHASE_DECIDED','CANCELED','RETURNED','PAYMENT_WAITING']
+    .map(status => row('주문'+status,status));
+  const input = [...orders, row('주문발송','shipped',{received_at:yesterday,naver_dispatch_succeeded_at:today}),
+    row('주문취소','CANCEL_REQUEST',{received_at:yesterday}),row('주문누락','PAYED',{received_at:null})];
+  for (const searchQuery of ['', '주문']) {
+    const view = getStoreOrderView(input, { dateRange:range, searchQuery });
+    assert.deepEqual(view.filtered,orders);
+    assert.equal(view.widgets.cancel,1);
+    assert.equal(view.stages.stages[4],2);
+    assert.equal(view.stages.canceled,2);
+  }
+  assert.equal(getStoreOrderView(input).filtered.length,input.length);
+});
+
+test('기간 버튼 일수와 직접 지정 단일 날짜·역순 날짜를 한국시간으로 계산한다', () => {
+  for (const [preset, days] of [['today',1],['yesterday',1],['1w',7],['1m',30],['3m',90]]) {
+    const span=storeOrderDateRange(preset,'','','2026-01-03');
+    assert.equal(span.to-span.from,days*86400000);
+  }
+  const day=storeOrderDateRange('today','','','2026-01-03');
+  assert.deepEqual(storeOrderDateRange('custom','2026-01-03',''),day);
+  assert.deepEqual(storeOrderDateRange('custom','','2026-01-03'),day);
+  assert.deepEqual(storeOrderDateRange('custom','2026-01-03','2025-12-28'),storeOrderDateRange('1w','','','2026-01-03'));
 });
 
 test('발송 대기 → 성공 → 배송중 배지와 단계/대기 숫자가 함께 바뀐다', () => {

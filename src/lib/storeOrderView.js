@@ -7,8 +7,9 @@ const presetDays = new Map([['today', 0], ['yesterday', -1], ['1w', -6], ['1m', 
 
 export function storeOrderDateRange(preset, dateFrom, dateTo, today = getTodayKST()) {
   const midnight = date => new Date(`${date}T00:00:00+09:00`);
-  if (preset === 'custom' && dateFrom && dateTo) {
-    return { from: midnight(dateFrom), to: midnight(offsetDateKST(dateTo, 1)) };
+  if (preset === 'custom' && (dateFrom || dateTo)) {
+    const [start, end] = [dateFrom || dateTo, dateTo || dateFrom].sort();
+    return { from: midnight(start), to: midnight(offsetDateKST(end, 1)) };
   }
   const startDay = presetDays.get(preset);
   if (startDay === undefined) return null;
@@ -115,12 +116,17 @@ export function matchesStoreWidget(order, items, key, now = Date.now()) {
 // 빠른 확인 위젯은 처리 누락 방지를 위해 기간과 무관하며, 클릭 결과도 같은 집합이다.
 export function getStoreOrderView(orders, {
   itemsByOrder = {}, providerFilter = 'all', searchQuery = '', dateRange = null,
-  statusFilter = 'all', widgetFilter = 'none', showCompleted = false, now = Date.now(),
+  statusFilter = 'all', widgetFilter = 'none', activityMode = false, showCompleted = !activityMode, now = Date.now(),
 } = {}) {
   const query = searchQuery.trim().toLowerCase();
   const items = order => itemsByOrder[order.id] || [];
   const matching = orders.filter(order => (providerFilter === 'all' || order.provider === providerFilter) && matchesSearch(order, items(order), query));
-  const scoped = matching.filter(order => query || inStoreActivityRange(order, items(order), dateRange));
+  const scoped = matching.filter(order => {
+    if (activityMode) return query || inStoreActivityRange(order, items(order), dateRange);
+    if (!dateRange) return true;
+    const received = Date.parse(order.received_at);
+    return received >= dateRange.from && received < dateRange.to;
+  });
   const stages = { stages: [0, 0, 0, 0, 0], canceled: 0, unpaid: 0 };
   for (const order of scoped) {
     if (matchesStoreStage(order, items(order), 'cancel')) { stages.canceled++; continue; }
@@ -133,7 +139,7 @@ export function getStoreOrderView(orders, {
   const filtered = (widgetFilter === 'none' ? scoped : matching).filter(order => {
     if (!matchesStoreStage(order, items(order), statusFilter)) return false;
     if (widgetFilter !== 'none') return matchesStoreWidget(order, items(order), widgetFilter, now);
-    return !!query || showCompleted || statusFilter !== 'all' || !isStoreOrderTerminal(order, items(order)) || !!getClaimInfo(order, items(order));
+    return (activityMode && !!query) || showCompleted || statusFilter !== 'all' || !isStoreOrderTerminal(order, items(order)) || !!getClaimInfo(order, items(order));
   });
   return { matching, scoped, filtered, stages, widgets };
 }

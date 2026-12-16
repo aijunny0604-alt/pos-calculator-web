@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { Camera, Check, ChevronDown, ImagePlus, ScanLine, X } from 'lucide-react';
 import { formatLogenTracking, normalizeLogenTracking } from '@/lib/logenTracking';
 import { createLogenPhotoScanner } from '@/lib/logenPhotoScan';
+import ViewportModal from '@/components/ui/ViewportModal';
 
 const control = 'inline-flex items-center justify-center gap-1.5 min-h-11 rounded-lg border border-[var(--border)] bg-[var(--card)] px-3 py-2 text-sm font-semibold hover:bg-[var(--accent)] disabled:opacity-50';
 const input = 'min-h-11 min-w-0 w-full rounded-lg border border-[var(--border)] bg-[var(--card)] px-2 py-2 text-sm';
@@ -28,6 +29,9 @@ function ScanSession({ bulk, orders, onAttach, onPendingChange, disabled, scopeR
   const fileRef = useRef(null);
   const mobileCaptureRef = useRef(null);
   const videoRef = useRef(null);
+  const cameraButton = useRef(null);
+  const closeButton = useRef(null);
+  const captureButton = useRef(null);
   const urls = useRef(new Set());
   const scan = useRef(null);
   const sequence = useRef(0);
@@ -54,6 +58,8 @@ function ScanSession({ bulk, orders, onAttach, onPendingChange, disabled, scopeR
 
   useEffect(() => {
     if (camera !== 'on') return;
+    const trigger = cameraButton.current;
+    closeButton.current?.focus({ preventScroll: true });
     let stopped = false;
     let stream;
     const start = async () => {
@@ -77,6 +83,7 @@ function ScanSession({ bulk, orders, onAttach, onPendingChange, disabled, scopeR
     return () => {
       stopped = true;
       stream?.getTracks().forEach((track) => track.stop());
+      trigger?.focus({ preventScroll: true });
     };
   }, [camera]);
 
@@ -258,8 +265,8 @@ function ScanSession({ bulk, orders, onAttach, onPendingChange, disabled, scopeR
         <button type="button" className={control} onClick={() => fileRef.current.click()} disabled={disabled}>
           <ImagePlus size={16} aria-hidden="true" /> {bulk ? '사진 여러 장 첨부' : '사진 첨부'}
         </button>
-        <button type="button" className={control} onClick={startCamera} disabled={disabled} aria-expanded={camera === 'on'}>
-          <Camera size={16} aria-hidden="true" /> {camera === 'on' ? '카메라 닫기' : '카메라 열기'}
+        <button ref={cameraButton} type="button" className={control} onClick={startCamera} disabled={disabled} aria-haspopup="dialog">
+          <Camera size={16} aria-hidden="true" /> 카메라 열기
         </button>
       </div>
       <button ref={dropRef} type="button" onClick={() => fileRef.current.click()} disabled={disabled}
@@ -275,13 +282,40 @@ function ScanSession({ bulk, orders, onAttach, onPendingChange, disabled, scopeR
         </div>
       )}
       {camera === 'on' && (
-        <div className="space-y-2">
-          <video ref={videoRef} autoPlay muted playsInline aria-label="송장 촬영 미리보기"
-            className="w-full max-h-56 rounded-lg bg-black object-contain" />
-          <button type="button" className={`${control} w-full text-[var(--primary)]`} onClick={takePhoto} disabled={disabled || !cameraReady}>
-            <Camera size={17} aria-hidden="true" /> {cameraReady ? '촬영' : '카메라 연결 중…'}
-          </button>
-        </div>
+        <ViewportModal animated className="store-dispatch-backdrop move-dialog-backdrop" style={{ zIndex: 1500 }}
+          onClick={(event) => { event.stopPropagation(); setCamera('off'); }}
+          onKeyDown={(event) => {
+            event.stopPropagation();
+            if (event.key === 'Escape') setCamera('off');
+            if (event.key === 'Tab') {
+              event.preventDefault();
+              const capture = captureButton.current;
+              (event.target === closeButton.current && !capture?.disabled ? capture : closeButton.current)?.focus();
+            }
+          }}>
+          <div role="dialog" aria-modal="true" aria-label="로젠 송장 촬영"
+            className="move-dialog store-dispatch-dialog flex h-full max-h-[850px] w-full max-w-2xl flex-col overflow-hidden border bg-[var(--card)]"
+            onClick={(event) => event.stopPropagation()}>
+            <header className="flex shrink-0 items-center gap-2 px-4 py-2">
+              <ScanLine size={20} className="text-[var(--primary)]" aria-hidden="true" />
+              <h2 className="flex-1 font-bold">로젠 송장 촬영</h2>
+              <button ref={closeButton} type="button" className={control} aria-label="카메라 닫기" onClick={() => setCamera('off')}>
+                <X size={18} aria-hidden="true" />
+              </button>
+            </header>
+            <video ref={videoRef} autoPlay muted playsInline aria-label="송장 촬영 미리보기"
+              className="min-h-0 w-full flex-1 bg-black object-contain" />
+            <footer className="shrink-0 space-y-2 p-3">
+              <p className="text-center text-xs text-[var(--muted-foreground)]" role="status">
+                {bulk && photos.length ? `사진 ${photos.length}장 · 계속 찍거나 닫고 주문에 연결하세요.` : '송장번호와 바코드가 선명하게 보이도록 맞춰 주세요.'}
+              </p>
+              <button ref={captureButton} type="button" className="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-[var(--primary)] font-bold text-white disabled:opacity-50"
+                onClick={takePhoto} disabled={disabled || !cameraReady}>
+                <Camera size={20} aria-hidden="true" /> {cameraReady ? '촬영' : '카메라 연결 중…'}
+              </button>
+            </footer>
+          </div>
+        </ViewportModal>
       )}
       {fileError && <p role="status" className="text-xs text-[var(--destructive)]">{fileError}</p>}
       {bulk && photos.length > 0 && <p role="status" className="text-xs font-semibold text-[var(--muted-foreground)]">사진 확인 {readyCount}/{photos.length}장 · 주문 연결 {photos.filter((photo) => photo.applied).length}건</p>}

@@ -27,6 +27,8 @@ import LogenScanControl from '@/components/LogenScanControl';
 import { normalizeLogenTracking } from '@/lib/logenTracking';
 import { storeRefreshInterval } from '@/lib/storeOrderView';
 import { mergePosChange } from '@/lib/posRealtime';
+import { sameStoreSnapshot } from '@/lib/storeMonitorData';
+import useStoreHistory from '@/hooks/useStoreHistory';
 import { orderPaymentTotal } from '@/lib/storeOrderAmount';
 import { animateModalFullscreen } from '@/lib/modalFullscreenMotion';
 import { getTodayKST } from '@/lib/utils';
@@ -447,11 +449,11 @@ export default function SmartStoreOrders({
       showToast?.(`택배 송장 추가 실패: ${e.message}`, 'error');
     }
   };
-  const [orders, setOrders] = useState([]);
-  const [itemsByOrder, setItemsByOrder] = useState({}); // { orderId: [items] }
+  const [monitorOrders, setOrders] = useState([]);
+  const [monitorItems, setItemsByOrder] = useState({});
   const [productImages, setProductImages] = useState({}); // { productId: 대문 이미지 URL }
   const [imageZoom, setImageZoom] = useState(null); // 상품 이미지 확대 오버레이 URL
-  const [loading, setLoading] = useState(true);
+  const [monitorLoading, setLoading] = useState(true);
   const [monitorLoadError, setMonitorLoadError] = useState(false);
   const [soundOn, setSoundOn] = useState(isStoreAlertSoundOn());
   const [providerFilter, setProviderFilter] = useState('all');
@@ -461,9 +463,16 @@ export default function SmartStoreOrders({
   // 'none' | 'overdue' | 'dueDday' | 'dueD1' | 'autoPending' | 'newAfterConfirm' | 'cancel'
   const [widgetFilter, setWidgetFilter] = useState('none');
   // 날짜 조회 (네이버 관리자 페이지 스타일)
-  const [datePreset, setDatePreset] = useState('today');
+  const [datePreset, setDatePreset] = useState('work');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
+  const activityMode = datePreset === 'work';
+  const today = getTodayKST();
+  const dateRange = useMemo(() => storeOrderDateRange(activityMode ? 'today' : datePreset, dateFrom, dateTo, today),
+    [activityMode, datePreset, dateFrom, dateTo, today]);
+  const history = useStoreHistory(monitorOrders, monitorItems, dateRange, !activityMode && widgetFilter === 'none');
+  const { orders, itemsByOrder } = history;
+  const loading = monitorLoading || history.loading;
   // 주문 검색 (이름/전화/주문번호/상품) + 정렬
   const [searchQuery, setSearchQuery] = useState('');
   const [sortBy, setSortBy] = useState('recent'); // recent | amount | status
@@ -640,17 +649,30 @@ export default function SmartStoreOrders({
 
   const reloadVersion = useRef(0);
   const reloadInFlight = useRef(0);
-  const liveOrders = useRef(orders);
-  liveOrders.current = orders;
-  const reload = useCallback(async ({ silent = false } = {}) => {
+  const liveOrders = useRef(monitorOrders);
+  liveOrders.current = monitorOrders;
+  const lastFullRead = useRef(0);
+  const reload = useCallback(async ({ silent = false, checkOnly = false } = {}) => {
     const version = ++reloadVersion.current;
     reloadInFlight.current++;
     if (!silent) setLoading(true);
     let list, itemsMap;
     try {
+      // 정기 확인은 변경 여부부터 읽는다. 상품만 바뀐 경우를 위해 5분마다 원본을 대조한다.
+      if (checkOnly && Date.now() - lastFullRead.current < 300000) {
+        const summary = await supabase.getStoreMonitorOrders(true);
+        if (version !== reloadVersion.current) return;
+        if (sameStoreSnapshot(liveOrders.current, summary)) {
+          setMonitorLoadError(false);
+          setLoading(false);
+          return;
+        }
+      }
       list = await supabase.getStoreMonitorOrders();
+      if (version !== reloadVersion.current) return;
       itemsMap = await supabase.getExternalOrderItemsByOrders(list.map(o => o.id), { strict: true });
       if (version !== reloadVersion.current) return;
+      lastFullRead.current = Date.now();
       setMonitorLoadError(false);
     } catch (error) {
       if (version !== reloadVersion.current) return;
@@ -689,8 +711,8 @@ export default function SmartStoreOrders({
   // 메뉴 배지 즉시 반영 — 메뉴의 기존 내부처리 대기 정책은 유지한다. 출고 모니터링은 별도 기준이며
   // 추가 요청 없이 이 목록으로 카운트를 넘긴다. 전환/발송 직후 배지가 60초 묵는 걸 막는다.
   useEffect(() => {
-    if (!loading && onPendingCountChange) onPendingCountChange(orders.filter(isOrderPending).length);
-  }, [orders, loading, onPendingCountChange]);
+    if (!monitorLoading && onPendingCountChange) onPendingCountChange(monitorOrders.filter(isOrderPending).length);
+  }, [monitorOrders, monitorLoading, onPendingCountChange]);
 
   // 실시간 구독은 전역 StoreOrderAlerts가 전담 → 변경 이벤트 받으면 목록만 갱신
   useEffect(() => {
@@ -708,10 +730,10 @@ export default function SmartStoreOrders({
   // 실시간 누락 안전망: 발송/확인 큐 처리 중 5초, 평소 45초. 숨은 탭은 중지.
   //   external_orders가 realtime publication에 없어 StoreOrderAlerts 구독이 죽어있어도(새 주문 미반영)
   //   이 폴링이 안전망. silent=로딩 스피너 없이 조용히 갱신(스크롤·모달 방해 없음). 숨은 탭은 폴링 스킵.
-  const refreshInterval = storeRefreshInterval(orders, itemsByOrder);
+  const refreshInterval = storeRefreshInterval(monitorOrders, monitorItems);
   useEffect(() => {
-    const iv = setInterval(() => { if (!document.hidden && !reloadInFlight.current) reload({ silent: true }); }, 45000);
-    const onWake = () => { if (!document.hidden) reload({ silent: true }); };
+    const onWake = () => { if (!document.hidden && !reloadInFlight.current) reload({ silent: true, checkOnly: true }); };
+    const iv = setInterval(onWake, 45000);
     window.addEventListener('focus', onWake);
     document.addEventListener('visibilitychange', onWake);
     return () => { clearInterval(iv); window.removeEventListener('focus', onWake); document.removeEventListener('visibilitychange', onWake); };
@@ -780,14 +802,12 @@ export default function SmartStoreOrders({
     return () => { try { supabaseClient.removeChannel(ch); } catch {} };
   }, []);
 
-  const today = getTodayKST();
-  const dateRange = useMemo(() => storeOrderDateRange(datePreset, dateFrom, dateTo, today), [datePreset, dateFrom, dateTo, today]);
-
   const orderView = useMemo(() => getStoreOrderView(orders, {
-    itemsByOrder, providerFilter, searchQuery, dateRange, statusFilter, widgetFilter, showCompleted,
-  }), [orders, itemsByOrder, providerFilter, searchQuery, dateRange, statusFilter, widgetFilter, showCompleted]);
+    itemsByOrder, providerFilter, searchQuery, dateRange, statusFilter, widgetFilter, showCompleted, activityMode,
+  }), [orders, itemsByOrder, providerFilter, searchQuery, dateRange, statusFilter, widgetFilter, showCompleted, activityMode]);
 
   const filtered = useMemo(() => {
+    if (history.loading || history.error) return [];
     const matched = orderView.filtered;
     // 정렬 — 최신순(기본) / 금액순(높은순) / 상태순(진행단계). 동순위는 최신순.
     const stageRank = (o) => { const { stage, canceled } = orderStage(o, itemsByOrder[o.id] || []); return canceled ? 99 : stage; };
@@ -800,7 +820,7 @@ export default function SmartStoreOrders({
       return recentDesc(a, b);
     });
     return sorted;
-  }, [orderView, sortBy, itemsByOrder]);
+  }, [orderView, sortBy, itemsByOrder, history.loading, history.error]);
 
   // 네이버 연동 로그 — orders(전 컬럼 로드됨)에서 발주확인/발송 API 결과를 이벤트로 추출.
   // 매장 PC sync.js가 external_orders에 기록한 succeeded_at/error/needs_* 필드 기반 (추가 쿼리 없음).
@@ -867,9 +887,9 @@ export default function SmartStoreOrders({
   };
 
   // 숨겨진 종결 주문 개수 (토글 OFF 시 가려지는 것과 정확히 일치)
-  const completedCount = useMemo(() => orders.filter((o) =>
+  const completedCount = useMemo(() => orderView.scoped.filter((o) =>
     isStoreOrderTerminal(o, itemsByOrder[o.id] || [])
-  ).length, [orders, itemsByOrder]);
+  ).length, [orderView.scoped, itemsByOrder]);
 
   // 날짜 필터 밖이지만 미처리라 끌어올려 표시 중인 주문 수 (놓침 방지 안내용)
   const pendingOutOfRangeCount = useMemo(
@@ -877,10 +897,10 @@ export default function SmartStoreOrders({
     [filtered, itemsByOrder, dateRange]
   );
 
-  // 진행 단계와 목록은 접수일 + 작업일 + 기간 밖 처리대기를 같은 기준으로 집계한다.
+  // 업무 화면은 오늘 작업과 미처리를 포함하고 직접 선택한 기간은 접수일로만 집계한다.
   const stats = useMemo(() => {
-    const today = new Date().toDateString();
-    const todayOrders = orderView.matching.filter(o => o.received_at && new Date(o.received_at).toDateString() === today);
+    const todayRange = storeOrderDateRange('today');
+    const todayOrders = orderView.matching.filter(o => o.received_at && new Date(o.received_at) >= todayRange.from && new Date(o.received_at) < todayRange.to);
     return {
       total: orderView.scoped.length,
       todayCount: todayOrders.length,
@@ -1162,6 +1182,16 @@ export default function SmartStoreOrders({
     });
   };
   const clearSelection = () => { setSelectedOrderIds(new Set()); setBulkTrackingMap({}); setBulkCompanyMap({}); };
+  const selectPeriod = (preset, from = '', to = '') => {
+    setDatePreset(preset);
+    setDateFrom(from);
+    setDateTo(to);
+    setStatusFilter('all');
+    setWidgetFilter('none');
+    setShowCompleted(preset !== 'work');
+    clearSelection();
+    history.retry();
+  };
   // 일괄 내부주문 전환 — 대상: 선택 + 네이버 + 미전환 + 미종결
   const bulkConvertTargets = () => filtered.filter((o) => selectedOrderIds.has(o.id) && o.provider === 'naver' && !o.internal_order_id && !isOrderDone(o));
   const openBulkConvert = () => {
@@ -1529,7 +1559,7 @@ export default function SmartStoreOrders({
           {soundOn ? <Bell className="w-4 h-4" /> : <BellOff className="w-4 h-4 opacity-50" />}
         </button>
         <button
-          onClick={reload}
+          onClick={() => { history.reset(); reload(); }}
           className="p-2 rounded hover:bg-[var(--muted)]"
           title="새로고침"
         >
@@ -1601,13 +1631,13 @@ export default function SmartStoreOrders({
           onClick={() => { setWidgetFilter('none'); setStatusFilter('all'); setShowCompleted(true); }} />
         <KpiCard label="오늘" value={stats.todayCount} accent="#4dffff"
           hint="오늘 들어온 주문만 보기"
-          onClick={() => { setWidgetFilter(f => f === 'receivedToday' ? 'none' : 'receivedToday'); setStatusFilter('all'); setDatePreset('today'); }} />
+          onClick={() => { selectPeriod('today'); }} />
         <KpiCard label="대기" value={stageCounts.stages[0]} accent="#ffaa00"
           hint="결제완료(발주확인 대기) 주문 보기"
           onClick={() => { setWidgetFilter('none'); setStatusFilter('s0'); }} />
         <KpiCard label="오늘 접수 금액" value={fmtPayment(stats.todayRevenue)} small
           hint="취소·미결제 포함 주문액 · 기간 매출에서 상품 결제금액 확인"
-          onClick={() => { setWidgetFilter(f => f === 'receivedToday' ? 'none' : 'receivedToday'); setStatusFilter('all'); setDatePreset('today'); }} />
+          onClick={() => { selectPeriod('today'); }} />
       </div>
 
       {/* 네이버 관리자 페이지 위젯 — 카운트 로직과 1:1 동일 필터 (Codex Major fix) */}
@@ -1627,27 +1657,27 @@ export default function SmartStoreOrders({
             <NaverStatBox icon="⏰" label="발송기한 초과" value={stats.overdue} alert={stats.overdue > 0}
               hint="발송 기한이 지난 미발송 주문"
               active={widgetFilter === 'overdue'}
-              onClick={() => { setWidgetFilter((f) => f === 'overdue' ? 'none' : 'overdue'); setStatusFilter('all'); setDatePreset('all'); }} />
+              onClick={() => { setWidgetFilter((f) => f === 'overdue' ? 'none' : 'overdue'); setStatusFilter('all'); }} />
             <NaverStatBox icon="🤖" label="자동처리 예정" value={stats.autoConfirmPending} accent="#a78bfa"
               hint="자동 발주확인/발송 큐에 대기 중"
               active={widgetFilter === 'autoPending'}
-              onClick={() => { setWidgetFilter((f) => f === 'autoPending' ? 'none' : 'autoPending'); setStatusFilter('all'); setDatePreset('all'); }} />
+              onClick={() => { setWidgetFilter((f) => f === 'autoPending' ? 'none' : 'autoPending'); setStatusFilter('all'); }} />
             <NaverStatBox icon="🚚" label="발송 대기" value={shipWatch.count} accent="#ffaa00" alert={shipWatch.overdue > 0}
               hint={`아직 발송 안 한 주문 전부 (결제완료·발주확인, 재고 대기 포함)${shipWatch.overdue > 0 ? ` · 기한 초과 ${shipWatch.overdue}건` : ''}`}
               active={widgetFilter === 'needShip'}
-              onClick={() => { setStatusFilter('all'); setWidgetFilter((f) => f === 'needShip' ? 'none' : 'needShip'); setDatePreset('all'); }} />
+              onClick={() => { setStatusFilter('all'); setWidgetFilter((f) => f === 'needShip' ? 'none' : 'needShip'); }} />
             <NaverStatBox icon="🚨" label="취소·반품 요청" value={stats.cancelRequest} alert={stats.cancelRequest > 0}
               hint="구매자가 취소·반품·교환을 요청한 주문 — 클릭하면 전체 기간에서 모아보기 (claimStatus 포함)"
               active={widgetFilter === 'cancel'}
-              onClick={() => { setWidgetFilter((f) => f === 'cancel' ? 'none' : 'cancel'); setStatusFilter('all'); setDatePreset('all'); }} />
+              onClick={() => { setWidgetFilter((f) => f === 'cancel' ? 'none' : 'cancel'); setStatusFilter('all'); }} />
             <NaverStatBox icon="📅" label="발송마감 D-1" value={stats.dispatchDueD1} accent="#ffaa00" alert={stats.dispatchDueD1 > 0}
               hint="내일까지 발송해야 하는 주문"
               active={widgetFilter === 'dueD1'}
-              onClick={() => { setWidgetFilter((f) => f === 'dueD1' ? 'none' : 'dueD1'); setStatusFilter('all'); setDatePreset('all'); }} />
+              onClick={() => { setWidgetFilter((f) => f === 'dueD1' ? 'none' : 'dueD1'); setStatusFilter('all'); }} />
             <NaverStatBox icon="🔥" label="발송마감 D-day" value={stats.dispatchDueDday} alert={stats.dispatchDueDday > 0} accent="#ff4d6d"
               hint="오늘이 발송 마감! 우선 처리 필요"
               active={widgetFilter === 'dueDday'}
-              onClick={() => { setWidgetFilter((f) => f === 'dueDday' ? 'none' : 'dueDday'); setStatusFilter('all'); setDatePreset('all'); }} />
+              onClick={() => { setWidgetFilter((f) => f === 'dueDday' ? 'none' : 'dueDday'); setStatusFilter('all'); }} />
           </div>
         </div>
       </div>
@@ -1655,6 +1685,7 @@ export default function SmartStoreOrders({
       {/* 진행 단계 실시간 현황 — 결제완료→발주확인→발송→배송중→배송완료 (클릭=그 단계만 필터) */}
       <div className="px-3 sm:px-4 pb-3">
         <StageMonitorBar
+          activityMode={activityMode}
           counts={stageCounts.stages}
           canceled={stageCounts.canceled}
           unpaid={stageCounts.unpaid}
@@ -1669,7 +1700,7 @@ export default function SmartStoreOrders({
       {claimWatch.count > 0 && (
         <div className="px-3 sm:px-4 pt-1 pb-2">
           <button
-            onClick={() => { setWidgetFilter('cancel'); setStatusFilter('all'); setDatePreset('all'); }}
+            onClick={() => { setWidgetFilter('cancel'); setStatusFilter('all'); }}
             className="w-full flex flex-wrap items-center break-keep gap-2 rounded-xl border-2 px-3 py-3 text-left font-black transition-all hover:brightness-105 animate-pulse"
             style={{ background: 'rgba(255,77,109,0.14)', borderColor: '#ff4d6d', color: '#ff4d6d', boxShadow: '0 0 0 3px rgba(255,77,109,0.12)' }}>
             <span className="text-xl">🚨</span>
@@ -1684,7 +1715,7 @@ export default function SmartStoreOrders({
       {shipWatch.count > 0 && (
         <div className="px-3 sm:px-4 pb-2">
           <button
-            onClick={() => { setStatusFilter('all'); setWidgetFilter('needShip'); setDatePreset('all'); }}
+            onClick={() => { setStatusFilter('all'); setWidgetFilter('needShip'); }}
             className="w-full flex flex-wrap items-center break-keep gap-2 rounded-xl border px-3 py-2.5 text-left text-sm font-bold transition-all hover:brightness-105"
             style={shipWatch.overdue > 0
               ? { background: 'rgba(255,77,109,0.10)', borderColor: '#ff4d6d', color: '#ff4d6d' }
@@ -1704,6 +1735,7 @@ export default function SmartStoreOrders({
         <span className="text-sm opacity-70 font-mono uppercase">조회기간</span>
         <div className="flex flex-wrap rounded-lg border overflow-hidden" style={{ borderColor: 'var(--border)' }}>
           {[
+            { v: 'work', label: '업무 현황' },
             { v: 'today', label: '오늘' },
             { v: 'yesterday', label: '어제' },
             { v: '1w', label: '1주일' },
@@ -1711,30 +1743,33 @@ export default function SmartStoreOrders({
             { v: '3m', label: '3개월' },
             { v: 'all', label: '전체' },
           ].map((p) => (
-            <button key={p.v} type="button" aria-pressed={datePreset === p.v}
-              onClick={() => { setWidgetFilter('none'); setDatePreset(p.v); }}
+            <button key={p.v} type="button" aria-pressed={widgetFilter === 'none' && datePreset === p.v}
+              onClick={() => selectPeriod(p.v)}
               className="whitespace-nowrap text-sm px-2.5 sm:px-4 py-1.5 transition-colors"
               style={{
-                background: datePreset === p.v ? 'var(--primary)' : 'var(--card)',
-                color: datePreset === p.v ? 'white' : 'var(--foreground)',
-                fontWeight: datePreset === p.v ? 700 : 400,
+                background: widgetFilter === 'none' && datePreset === p.v ? 'var(--primary)' : 'var(--card)',
+                color: widgetFilter === 'none' && datePreset === p.v ? 'white' : 'var(--foreground)',
+                fontWeight: widgetFilter === 'none' && datePreset === p.v ? 700 : 400,
               }}>
               {p.label}
             </button>
           ))}
         </div>
-        <input type="date" value={dateFrom}
-          onChange={(e) => { setWidgetFilter('none'); setDateFrom(e.target.value); setDatePreset('custom'); }}
+        <input type="date" aria-label="조회 시작일" value={dateFrom}
+          onChange={(e) => selectPeriod(e.target.value || dateTo ? 'custom' : 'work', e.target.value, dateTo)}
           className="text-sm px-2.5 py-1.5 rounded border"
           style={{ background: 'var(--card)', borderColor: 'var(--border)', color: 'var(--foreground)' }} />
         <span className="text-sm opacity-50">~</span>
-        <input type="date" value={dateTo}
-          onChange={(e) => { setWidgetFilter('none'); setDateTo(e.target.value); setDatePreset('custom'); }}
+        <input type="date" aria-label="조회 종료일" value={dateTo}
+          onChange={(e) => selectPeriod(e.target.value || dateFrom ? 'custom' : 'work', dateFrom, e.target.value)}
           className="text-sm px-2.5 py-1.5 rounded border"
           style={{ background: 'var(--card)', borderColor: 'var(--border)', color: 'var(--foreground)' }} />
-        {dateRange && (
+        {widgetFilter !== 'none' ? (
+          <button type="button" className="text-sm font-semibold text-[var(--primary)]" onClick={() => setWidgetFilter('none')}>전체 기간 빠른 확인 · 해제 ×</button>
+        ) : dateRange && (
           <span className="text-xs opacity-60 font-mono ml-auto">
-            {fmtDate(dateRange.from)} ~ {fmtDate(new Date(dateRange.to.getTime() - 1))} · {filtered.length}건
+            {activityMode ? '오늘 접수·작업 + 미처리' : `${fmtDate(dateRange.from)} ~ ${fmtDate(new Date(dateRange.to.getTime() - 1))}`}
+            {!loading && !history.error && ` · ${filtered.length}건`}
           </span>
         )}
       </div>
@@ -1812,6 +1847,12 @@ export default function SmartStoreOrders({
       </div>
 
       {/* 조회 결과 요약 바 — 현재 필터 기준 건수·합계·대기 한눈에 + CSV 내보내기 */}
+      {history.error && (
+        <div role="alert" className="mx-4 mb-2 rounded-xl border p-3 text-sm text-[var(--destructive)]">
+          선택한 기간의 주문을 모두 불러오지 못했습니다.
+          <button type="button" className="ml-3 min-h-11 font-semibold underline" onClick={history.retry}>다시 조회</button>
+        </div>
+      )}
       {monitorLoadError && (
         <div role="alert" className="mx-4 my-3 rounded-xl border px-4 py-3 text-sm" style={{ borderColor: 'var(--warning)', background: 'var(--muted)' }}>
           미발송 주문을 최신화하지 못했습니다. 기존 목록은 유지됩니다.
@@ -1847,7 +1888,7 @@ export default function SmartStoreOrders({
       {/* 주문 카드 목록 — 항상 풀 디스플레이, 모바일 우선 디자인 */}
       <div className="px-3 sm:px-4">
         {loading && <div className="text-center py-12 text-sm opacity-60">불러오는 중...</div>}
-        {!loading && !monitorLoadError && filtered.length === 0 && (
+        {!loading && !monitorLoadError && !history.error && filtered.length === 0 && (
           <div className="text-center py-16 opacity-60">
             <ShoppingBag className="w-12 h-12 mx-auto mb-3 opacity-40" />
             {orders.length > 0 ? (
@@ -3634,7 +3675,7 @@ export default function SmartStoreOrders({
 // 진행 단계 실시간 현황 바 — 5단계 건수 + 클릭 시 해당 단계만 필터 (네이버 관리자 단계별 모니터링 동등).
 // 색은 STATUS_LABEL 단계색과 통일: 결제완료=시안 / 발주확인=노랑 / 발송=파랑 / 배송중=보라 / 배송완료=초록.
 const STEP_COLORS = ['#22d3ee', '#facc15', '#3b82f6', '#a78bfa', '#22c55e'];
-function StageMonitorBar({ counts, canceled, unpaid = 0, statusFilter, onSelect, onSelectCancel }) {
+function StageMonitorBar({ counts, canceled, unpaid = 0, statusFilter, onSelect, onSelectCancel, activityMode }) {
   const stageActive = /^s[0-4]$/.test(statusFilter);
   return (
     <div className="rounded-xl border p-3 sm:p-3.5" style={{ background: 'var(--card)', borderColor: 'var(--border)' }}>
@@ -3662,7 +3703,7 @@ function StageMonitorBar({ counts, canceled, unpaid = 0, statusFilter, onSelect,
           <span className="ml-auto opacity-80">{statusFilter === 'unpaid' ? '보는 중' : '클릭=따로 보기'}</span>
         </button>
       )}
-      <p className="mb-2 text-[11px]" style={{ color: 'var(--muted-foreground)' }}>접수·작업일과 검색 기준 · 미발송은 기간 무관 · 내부 주문 등록 포함 · 클릭하면 해당 단계만 표시</p>
+      <p className="mb-2 text-[11px]" style={{ color: 'var(--muted-foreground)' }}>{activityMode ? '오늘 접수·작업과 기간 밖 미처리 포함' : '선택 기간의 주문 접수일 기준'} · 클릭하면 해당 단계만 표시</p>
       <div className="grid grid-cols-5 gap-1 sm:gap-2" data-testid="store-stage-monitor">
         {ORDER_STEPS.map((label, i) => {
           const key = `s${i}`;

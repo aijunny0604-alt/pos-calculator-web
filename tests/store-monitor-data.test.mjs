@@ -1,6 +1,47 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { fetchStoreMonitorOrders, fetchStoreDispatchStates } from '../src/lib/storeMonitorData.js';
+import { fetchStoreMonitorOrders, fetchStoreDispatchStates, fetchStoreHistory, storeHistoryWindow, missingStoreWindows, sameStoreSnapshot } from '../src/lib/storeMonitorData.js';
+
+test('최근 자료 안의 조회는 추가 요청이 없고 넓힌 기간의 빈 구간만 읽는다', () => {
+  const latest = Array.from({length:200}, (_,i)=>({id:i, received_at:new Date(3000-i).toISOString()}));
+  const span = {from:new Date(1000),to:new Date(4000)};
+  assert.equal(storeHistoryWindow(latest.slice(0,199),span),null);
+  assert.equal(storeHistoryWindow(latest,{...span,from:new Date(2802)}),null);
+  const window = storeHistoryWindow([{id:'old', received_at:new Date(1).toISOString()},...latest],span);
+  assert.deepEqual(window,{from:1000,to:2802});
+  assert.deepEqual(missingStoreWindows(window,[window]),[]);
+  assert.deepEqual(missingStoreWindows(storeHistoryWindow(latest,null),[window]),[{from:-Infinity,to:1000}]);
+  assert.deepEqual(missingStoreWindows(window,[{from:1500,to:2200}]),[{from:1000,to:1500},{from:2200,to:2802}]);
+});
+
+test('이전 접수 내역은 시작 포함·끝 제외 조건으로 500건을 넘어도 모두 조회한다', async () => {
+  const rows=Array.from({length:501},(_,id)=>({id}));
+  const calls=[];
+  const result=await fetchStoreHistory('https://example.test',{}, {from:1000,to:2802},async url=>{
+    const p=new URL(url).searchParams;
+    assert.deepEqual(p.getAll('received_at'),['gte.1970-01-01T00:00:01.000Z','lt.1970-01-01T00:00:02.802Z']);
+    assert.equal(p.get('order'),'received_at.desc,id.desc');
+    const offset=Number(p.get('offset'));
+    calls.push(offset);
+    return new Response(JSON.stringify(rows.slice(offset,offset+Number(p.get('limit')))));
+  });
+  assert.deepEqual(calls,[0,500]);
+  assert.deepEqual(result,rows);
+});
+
+test('자동 확인은 주문 원문과 연락처를 제외하고 변경·신규·삭제를 알아낸다', async () => {
+  const full=[{id:'1',updated_at:'v1',raw_payload:{large:true}}];
+  const next=await fetchStoreMonitorOrders('https://example.test',{},async url=>{
+    const fields=new URL(url).searchParams.get('select');
+    assert.ok(fields.includes('updated_at'));
+    assert.doesNotMatch(fields,/raw_payload|buyer_phone/);
+    return new Response(JSON.stringify([{id:'1',updated_at:'v1'}]));
+  },true);
+  assert.equal(sameStoreSnapshot(full,next),true);
+  assert.equal(sameStoreSnapshot(full,[{...next[0],updated_at:'v2'}]),false);
+  assert.equal(sameStoreSnapshot(full,[...next,{id:'2'}]),false);
+  assert.equal(sameStoreSnapshot(full,[]),false);
+});
 
 test('발송 대기는 대상 ID의 상태만 조회하고 실패를 숨기지 않는다', async () => {
   let count = 0;

@@ -1,4 +1,4 @@
-import { fetchStoreMonitorOrders, fetchStoreDispatchStates } from './storeMonitorData.js';
+import { fetchStoreMonitorOrders, fetchStoreDispatchStates, fetchStoreHistory } from './storeMonitorData.js';
 import { summarizeStoreSync } from './storeSyncHealth.js';
 import { storeSalesOrdersUrl } from './storeSales.js';
 import { positiveMoney, paymentRows } from './paymentSafety';
@@ -1295,8 +1295,11 @@ export const supabase = {
     } catch (e) { if (strict) throw e; console.error('getExternalOrders:', e); return []; }
   },
   // 조회 실패를 빈 목록으로 바꾸지 않는다. 화면에서 기존 목록을 유지하며 재시도를 안내한다.
-  async getStoreMonitorOrders() {
-    return fetchStoreMonitorOrders(SUPABASE_URL, headers);
+  async getStoreMonitorOrders(summaryOnly = false) {
+    return fetchStoreMonitorOrders(SUPABASE_URL, headers, fetch, summaryOnly);
+  },
+  async getStoreHistory(range, signal) {
+    return fetchStoreHistory(SUPABASE_URL, headers, range, fetch, signal);
   },
   async getNaverSyncHealth() {
     if (naverSyncHealthCache && Date.now() < naverSyncHealthCache.until) return naverSyncHealthCache.summary;
@@ -1399,7 +1402,7 @@ export const supabase = {
     } catch (e) { console.error('getExternalOrderItems:', e); return []; }
   },
   // 여러 주문의 items를 한 번에 — N+1 제거(주문마다 따로 요청하던 것 → 단일 in.() 쿼리). 반환: { [external_order_id]: items[] }
-  async getExternalOrderItemsByOrders(orderIds, { strict = false } = {}) {
+  async getExternalOrderItemsByOrders(orderIds, { strict = false, signal } = {}) {
     const ids = (orderIds || []).filter(Boolean);
     if (ids.length === 0) return {};
     const map = {};
@@ -1409,14 +1412,14 @@ export const supabase = {
         const chunk = ids.slice(i, i + 100);
         const rows = await (strict ? fetchPosRows : fetchJSON)(
           `${SUPABASE_URL}/rest/v1/external_order_items?external_order_id=in.(${chunk.map(encodeURIComponent).join(',')})&order=created_at.asc,id.asc`,
-          { headers }
+          { headers, signal }
         );
         for (const r of (rows || [])) {
           (map[r.external_order_id] ||= []).push(r);
         }
       }
       return map;
-    } catch (e) { console.error('getExternalOrderItemsByOrders:', e); if (strict) throw e; return map; }
+    } catch (e) { if (!signal?.aborted) console.error('getExternalOrderItemsByOrders:', e); if (strict) throw e; return map; }
   },
   // provider_order_id 로 외부주문 단건 조회 (택배 송장 페이지 → 네이버 발송 연동용)
   async getExternalOrderByProviderOrderId(providerOrderId) {
