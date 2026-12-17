@@ -14,7 +14,7 @@ function reportConnectionResult(result, resource) {
 
 // A read timeout is safe to retry. Never retry or time out writes here:
 // a disconnected write can already have committed on the server.
-export async function fetchPosJSON(url, options = {}, fetcher = fetch) {
+export async function fetchPosJSON(url, options = {}, fetcher = fetch, reportSuccess = true) {
   const isRead = !options.method || options.method.toUpperCase() === 'GET';
   const controller = isRead ? new AbortController() : null;
   const cancel = () => controller?.abort();
@@ -27,9 +27,10 @@ export async function fetchPosJSON(url, options = {}, fetcher = fetch) {
   const browserLocation = globalThis.window?.location?.href;
   try {
     const response = await fetcher(url, controller ? { ...options, signal: controller.signal } : options);
+    if (controller?.signal.aborted) throw new DOMException('취소된 조회', 'AbortError');
     if (!response.ok) {
-      if (monitored && (response.status >= 500 || response.status === 401 || response.status === 403)) reportConnectionResult('failure', monitored);
       const body = await response.text();
+      if (monitored && !options.signal?.aborted && (response.status >= 500 || [401, 403, 429].includes(response.status))) reportConnectionResult('failure', monitored);
       throw new Error(`API error: ${response.status} - ${body}`);
     }
     let result;
@@ -46,7 +47,8 @@ export async function fetchPosJSON(url, options = {}, fetcher = fetch) {
       const target = diagnosticTarget(url, options, browserLocation);
       if (target) recordDiagnostic({ ...target, operation: `${target.operation} 응답 형식` }, null);
     }
-    if (monitored) reportConnectionResult('success', monitored);
+    if (controller?.signal.aborted) throw new DOMException('취소된 조회', 'AbortError');
+    if (monitored && reportSuccess) reportConnectionResult('success', monitored);
     return result;
   } catch (error) {
     if (monitored && !options.signal?.aborted && (error.name === 'AbortError' || error instanceof TypeError)) reportConnectionResult('failure', monitored);
@@ -76,7 +78,7 @@ export async function fetchPosRows(url, options = {}, fetcher = fetch) {
       const suffix = contentRange?.split('/')[1];
       if (suffix && suffix !== '*') total = Number(suffix);
       return response;
-    });
+    }, false);
     if (!Array.isArray(page)) throw new Error('거래 자료 응답 형식이 올바르지 않습니다.');
     if (!page.length) {
       if (total != null && offset < total) throw new Error('거래 자료 일부를 받지 못했습니다. 다시 조회해주세요.');
@@ -85,5 +87,8 @@ export async function fetchPosRows(url, options = {}, fetcher = fetch) {
     rows.push(...page); offset += page.length;
     if (total != null ? offset >= total : (!confirmEndWithoutCount || !contentRange) && page.length < size) break;
   }
+  // 첫 페이지 성공만으로 이전의 뒷페이지 실패를 지우지 않는다.
+  const resource = coreRead(url, !options.method || options.method.toUpperCase() === 'GET');
+  if (resource && !options.signal?.aborted) reportConnectionResult('success', resource);
   return rows;
 }

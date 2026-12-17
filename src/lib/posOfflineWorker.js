@@ -8,7 +8,7 @@ self.addEventListener('install', event => {
   event.waitUntil((async () => {
     const cache = await caches.open(cacheName);
     try {
-      await cache.addAll([...scopedFiles].map(url => new Request(url, { cache: 'reload' })));
+      await cache.addAll([...scopedFiles].map(url => new Request(url, { cache: url.includes('/assets/') ? 'force-cache' : 'reload' })));
     } catch (error) {
       await caches.delete(cacheName);
       throw error;
@@ -29,7 +29,7 @@ async function loadIndex(request) {
   const cache = await caches.open(cacheName);
   const fallback = await cache.match(indexUrl);
   const controller = fallback ? new AbortController() : null;
-  const timer = controller && setTimeout(() => controller.abort(), 4500);
+  const timer = controller && setTimeout(() => controller.abort(), 1200);
   try {
     const response = await fetch(request, controller ? { signal: controller.signal } : undefined);
     return response.ok ? response : (fallback || response);

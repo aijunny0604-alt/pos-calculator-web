@@ -20,13 +20,14 @@ const AGE_COLOR = {
 
 const REFRESH_MS = 5 * 60_000;
 
-export default function PurchaseStatusWidget({ setCurrentPage }) {
+export default function PurchaseStatusWidget({ enabled = true, setCurrentPage }) {
   const [pos, setPos] = useState(null); // null=로딩, []=없음
   // 🚨 getPurchaseOrders는 실패 시 null을 준다. 이걸 []로 뭉개면 미입고가 쌓여 있어도
   //    "전부 입고됨"(초록)으로 보여 위젯이 존재 이유를 배반한다 → 실패는 실패로 표시.
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
+    if (!enabled) return;
     let alive = true;
     let loading = false;
     let attempted = false;
@@ -53,7 +54,7 @@ export default function PurchaseStatusWidget({ setCurrentPage }) {
       document.removeEventListener('visibilitychange', refresh);
       window.removeEventListener('online', refresh);
     };
-  }, []);
+  }, [enabled]);
 
   const s = useMemo(() => {
     if (!Array.isArray(pos)) return null;

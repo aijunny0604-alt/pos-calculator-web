@@ -4,16 +4,11 @@ import Toast from '@/components/ui/Toast';
 
 import Dashboard from '@/pages/Dashboard';
 import MainPOS from '@/pages/MainPOS';
+import TextAnalyze from '@/pages/TextAnalyze';
 import OrderHistory from '@/pages/OrderHistory';
 import MemosPage from '@/pages/MemosPage';
 import OrderDetail from '@/pages/OrderDetail';
 import SavedCarts from '@/pages/SavedCarts';
-import CustomerList from '@/pages/CustomerList';
-import ShippingLabel from '@/pages/ShippingLabel';
-import StockOverview from '@/pages/StockOverview';
-import BurnwayStock from '@/pages/BurnwayStock';
-import TextAnalyze from '@/pages/TextAnalyze';
-import AdminPage from '@/pages/AdminPage';
 import SaveCartModal from '@/pages/SaveCartModal';
 import QuickCalculator from '@/pages/QuickCalculator';
 import NotificationSettings from '@/pages/NotificationSettings';
@@ -25,6 +20,11 @@ import ReservationAlertBar from '@/components/ReservationAlertBar';
 
 import ChunkErrorBoundary from '@/components/ChunkErrorBoundary';
 // 결제 관련 페이지는 lazy load (exceljs + html-to-image 포함된 무거운 chunk)
+const AdminPage = lazy(() => import('@/pages/AdminPage'));
+const ShippingLabel = lazy(() => import('@/pages/ShippingLabel'));
+const CustomerList = lazy(() => import('@/pages/CustomerList'));
+const BurnwayStock = lazy(() => import('@/pages/BurnwayStock'));
+const StockOverview = lazy(() => import('@/pages/StockOverview'));
 const PaymentsContainer = lazy(() => import('@/pages/PaymentsContainer'));
 const InvoicesContainer = lazy(() => import('@/pages/InvoicesContainer'));
 const AIAnalytics = lazy(() => import('@/pages/AIAnalytics'));
@@ -92,6 +92,10 @@ export default function App() {
   const [aiLearningData, setAiLearningData] = useState([]);
   const [supabaseConnected, setSupabaseConnected] = useState(false);
   const [connectionProblem, setConnectionProblem] = useState(() => navigator.onLine ? 'checking' : 'offline');
+  useEffect(() => {
+    if (connectionProblem !== 'checking') window.dispatchEvent(new Event('pos-initial-read-settled'));
+  }, [connectionProblem]);
+  const [completedReads, setCompletedReads] = useState(0);
   const [connectionRetrying, setConnectionRetrying] = useState(false);
   const [emergencyOrdersOpen, setEmergencyOrdersOpen] = useState(false);
   const [orderBackupOpen, setOrderBackupOpen] = useState(false);
@@ -291,7 +295,13 @@ export default function App() {
     const recovery = connectionRecovery.current;
     const failures = new Map();
     let disposed = false;
-    let pending = false;
+    let pending = null;
+    let lastAttemptAt = 0;
+    const invalidateReads = () => {
+      pending?.abort();
+      pending = null;
+      recovery.reads?.abort();
+    };
     let hadSnapshot = false;
     let hadFailure = false;
     let retryTimer;
@@ -312,18 +322,28 @@ export default function App() {
     async function loadData() {
       if (disposed || pending || !recovery.active || !navigator.onLine) return;
       cancelRetry();
-      pending = true;
+      const attempt = new AbortController();
+      const { signal } = attempt;
+      pending = attempt;
+      lastAttemptAt = Date.now();
       setConnectionRetrying(true);
+      setCompletedReads(0);
+      const track = async request => {
+        const rows = await request;
+        if (!signal.aborted && Array.isArray(rows)) setCompletedReads(count => count + 1);
+        return rows;
+      };
       try {
-        if (hadFailure && !await supabase.probePOSConnection()) throw new Error('데이터 서버 미응답');
-        if (disposed || !navigator.onLine) return;
+        if (hadFailure && !await supabase.probePOSConnection({ signal })) throw new Error('데이터 서버 미응답');
+        if (disposed || signal.aborted || !navigator.onLine) return;
         const previous = coreData.current;
         const [nextOrders, nextProducts, nextCustomers, nextCarts] = await Promise.all([
-          supabase.getOrders(), supabase.getProducts(), supabase.getCustomers(), supabase.getSavedCarts(),
+          track(supabase.getOrders({ signal })), track(supabase.getProducts({ signal })),
+          track(supabase.getCustomers({ signal })), track(supabase.getSavedCarts({ signal })),
         ]);
-        if (!disposed && nextOrders && coreData.current.orders === previous.orders) captureOrderBackup(nextOrders);
+        if (disposed || signal.aborted || !navigator.onLine) return;
+        if (nextOrders && coreData.current.orders === previous.orders) captureOrderBackup(nextOrders);
         validateCoreData(nextOrders, nextProducts, nextCustomers, nextCarts);
-        if (disposed || !navigator.onLine) return;
 
         const formattedOrders = nextOrders.map(formatOrder);
         if (nextProducts.length === 0) cacheEmergencyCatalog(nextProducts);
@@ -341,18 +361,21 @@ export default function App() {
         hadFailure = false;
         failures.clear();
         retryDelay = 5000;
+        recovery.reads = new AbortController();
         recovery.active = false;
         setSupabaseConnected(true);
         setConnectionProblem(null);
       } catch (error) {
-        if (disposed) return;
+        if (disposed || signal.aborted) return;
         hadFailure = true;
         setConnectionProblem(navigator.onLine ? 'server' : 'offline');
         if (!hadSnapshot) setProducts(current => current.length ? current : priceData);
         scheduleRetry();
       } finally {
-        pending = false;
-        if (!disposed) setConnectionRetrying(false);
+        if (pending === attempt) {
+          pending = null;
+          if (!disposed) setConnectionRetrying(false);
+        }
       }
     }
 
@@ -361,8 +384,14 @@ export default function App() {
       const { result, resource } = event.detail || {};
       if (result === 'success') failures.delete(resource);
       if (result !== 'failure') return;
-      failures.set(resource, (failures.get(resource) || 0) + 1);
-      if ([...failures.values()].reduce((total, count) => total + count, 0) < 2) return;
+      // 오래 전 한 번 실패한 조회가 다음 장애 판단에 계속 남지 않게 한다.
+      const now = Date.now();
+      for (const [key, value] of failures) if (now - value.at > 150_000) failures.delete(key);
+      const repeated = failures.has(resource);
+      failures.set(resource, { at: now });
+      if (!repeated && failures.size < 2) return;
+      invalidateReads();
+      setCompletedReads(0);
       hadFailure = true;
       recovery.active = true;
       setConnectionProblem(navigator.onLine ? 'server' : 'offline');
@@ -371,25 +400,38 @@ export default function App() {
 
     function onOffline() {
       cancelRetry();
+      invalidateReads();
+      setConnectionRetrying(false);
       recovery.active = true;
       hadFailure = true;
       setConnectionProblem('offline');
     }
 
     function onOnline() {
+      if (!navigator.onLine || pending) return;
+      invalidateReads();
       recovery.active = true;
       setConnectionProblem('checking');
       void loadData();
     }
 
-    const onVisible = () => {
-      if (!document.hidden && Date.now() >= nextAttemptAt) void loadData();
+    const onVisible = (event) => {
+      if (document.hidden || !navigator.onLine || !recovery.active ||
+          (event.type === 'pageshow' && !event.persisted)) return;
+      // 모바일 잠금 중 정지된 타이머와 이전 통신망의 오래된 요청을 기다리지 않는다.
+      const now = Date.now();
+      if (pending && now - lastAttemptAt >= 15_000) {
+        invalidateReads();
+        hadFailure = true;
+      }
+      if (now >= nextAttemptAt || now - lastAttemptAt >= 15_000) void loadData();
     };
     recovery.retry = loadData;
     window.addEventListener(POS_CONNECTION_EVENT, onResult);
     window.addEventListener('offline', onOffline);
     window.addEventListener('online', onOnline);
     document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('pageshow', onVisible);
     if (navigator.onLine) void loadData();
     else onOffline();
 
@@ -402,6 +444,8 @@ export default function App() {
       window.removeEventListener('offline', onOffline);
       window.removeEventListener('online', onOnline);
       document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('pageshow', onVisible);
+      invalidateReads();
     };
   }, [formatOrder, captureOrderBackup]);
 
@@ -478,15 +522,16 @@ export default function App() {
     });
 
     // 실시간 연결이 끊긴 동안의 주문도 확인한다.
-    const refreshOrdersSafely = () => {
+    const refreshOrdersSafely = (woke = false) => {
       if (disposed || connectionRecovery.current.active || !navigator.onLine || historyInFlight || ordersCheckInFlight ||
-        Date.now() - latestOrdersCheckAt < (realtimeReady ? 120_000 : 30_000)) return;
+        Date.now() - latestOrdersCheckAt < (woke ? 15_000 : realtimeReady ? 120_000 : 30_000)) return;
       latestOrdersCheckAt = Date.now();
       ordersCheckInFlight = true;
       const revisionAtStart = orderRevision;
       const startOfToday = new Date(`${getTodayKST()}T00:00:00+09:00`).toISOString();
-      supabase.getOrdersSince(startOfToday).then((d) => {
-        if (!d || disposed || connectionRecovery.current.active || revisionAtStart !== orderRevision) return;
+      const { signal } = connectionRecovery.current.reads;
+      supabase.getOrdersSince(startOfToday, { signal }).then((d) => {
+        if (!d || signal.aborted || disposed || connectionRecovery.current.active || revisionAtStart !== orderRevision) return;
         captureOrderBackup(d, startOfToday);
         setOrderReadAt(Date.now());
         const arrivals = orderArrivals.current.scan(d, customersRef.current);
@@ -511,11 +556,12 @@ export default function App() {
       const cartsRevisionAtStart = cartsRevision;
       const previous = coreData.current;
       try {
+        const { signal } = connectionRecovery.current.reads;
         const [ordersSnapshot, cartsSnapshot] = await Promise.all([
-          readHistory ? supabase.getOrders() : null,
-          readCarts ? supabase.getSavedCarts() : null,
+          readHistory ? supabase.getOrders({ signal }) : null,
+          readCarts ? supabase.getSavedCarts({ signal }) : null,
         ]);
-        if (disposed || connectionRecovery.current.active) return;
+        if (disposed || signal.aborted || connectionRecovery.current.active) return;
         if (ordersSnapshot) {
           lastHistoryRefreshAt = Date.now();
           if (revisionAtStart === orderRevision && coreData.current.orders === previous.orders) {
@@ -539,29 +585,32 @@ export default function App() {
     }, 30_000);
 
     // 탭 복귀 시에도 데이터 종류별 갱신 주기를 적용한다.
-    const handleVisibility = () => {
-      if (document.hidden || !navigator.onLine) return;
+    const handleVisibility = event => {
+      if (document.hidden || !navigator.onLine || (event.type === 'pageshow' && !event.persisted)) return;
       void refreshSmartstoreCount();
       if (connectionRecovery.current.active) return;
       void refreshSnapshots(true);
-      refreshOrdersSafely();
+      refreshOrdersSafely(true);
       const now = Date.now();
       if (now - lastDirectoryAttemptAt < (realtimeReady ? 5 * 60_000 : 60_000)) return;
       lastDirectoryAttemptAt = now;
       const previous = coreData.current;
-      supabase.getProducts().then(d => {
-        if (!disposed && !connectionRecovery.current.active && d?.length && coreData.current.products === previous.products) setProducts(d);
+      const { signal } = connectionRecovery.current.reads;
+      supabase.getProducts({ signal }).then(d => {
+        if (!signal.aborted && !disposed && !connectionRecovery.current.active && d?.length && coreData.current.products === previous.products) setProducts(d);
       });
-      supabase.getCustomers().then(d => {
-        if (!disposed && !connectionRecovery.current.active && d && coreData.current.customers === previous.customers) setCustomers(d);
+      supabase.getCustomers({ signal }).then(d => {
+        if (!signal.aborted && !disposed && !connectionRecovery.current.active && d && coreData.current.customers === previous.customers) setCustomers(d);
       });
     };
     document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('pageshow', handleVisibility);
 
     return () => {
       disposed = true;
       clearInterval(pollInterval);
       document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('pageshow', handleVisibility);
       stopRealtime();
     };
   }, [supabaseConnected, refreshSmartstoreCount, formatOrder, showToast, captureOrderBackup]);
@@ -1212,6 +1261,7 @@ export default function App() {
       case 'pos':
         return (
           <MainPOS
+            loadingCatalog={!supabaseConnected && connectionProblem === 'checking'}
             products={products}
             cart={cart}
             setCart={setCartWithHistory}
@@ -1251,7 +1301,7 @@ export default function App() {
             onDeleteMultiple={handleDeleteMultipleOrders}
             onViewOrder={(order, list) => { setDetailDirection(0); setDetailOrderList(list || []); setSelectedOrder(order); }}
             onRefresh={refreshOrders}
-            isLoading={false}
+            isLoading={!supabaseConnected && connectionProblem === 'checking'}
             onReorder={(order) => {
               const items = (order.items || []).map(it => ({
                 ...it,
@@ -1366,7 +1416,7 @@ export default function App() {
             customers={customers}
             onBack={() => setCurrentPage('pos')}
             onRefresh={refreshSavedCarts}
-            isLoading={false}
+            isLoading={!supabaseConnected && connectionProblem === 'checking'}
             showToast={showToast}
           />
         );
@@ -1541,7 +1591,7 @@ export default function App() {
   // ─── Render ───────────────────────────────────────────────────
   return (
     <>
-      <ServerConnectionFeedback problem={connectionProblem}
+      <ServerConnectionFeedback problem={connectionProblem} completed={completedReads} hasCartPanel={currentPage === 'pos'}
         suppressed={currentPage === 'system-diagnostics' || emergencyOrdersOpen || storeShareOpen || orderBackupOpen || restartHelpOpen}>
         <div role="alert" aria-live="assertive" className="fixed top-3 left-1/2 z-[9999] w-[min(94vw,560px)] -translate-x-1/2 rounded-xl border px-4 py-3 shadow-lg" style={{ background:'var(--card)', color:'var(--foreground)', borderColor:'var(--warning)' }}>
           <div className="font-bold">{connectionProblem === 'offline' ? '인터넷 연결이 끊겼습니다' : '서버 연결이 원활하지 않습니다'}</div>
@@ -1638,12 +1688,12 @@ export default function App() {
         {FULLSCREEN_PAGES.has(currentPage) ? (
           <div className="flex-1 min-h-0 flex flex-col">
             <ChunkErrorBoundary key={currentPage}>
-              {renderPage()}
+              <Suspense fallback={<div className="p-8 text-center text-sm text-[var(--muted-foreground)]" role="status">화면 불러오는 중…</div>}>{renderPage()}</Suspense>
             </ChunkErrorBoundary>
           </div>
         ) : (
           <ChunkErrorBoundary key={currentPage}>
-            {renderPage()}
+            <Suspense fallback={<div className="p-8 text-center text-sm text-[var(--muted-foreground)]" role="status">화면 불러오는 중…</div>}>{renderPage()}</Suspense>
           </ChunkErrorBoundary>
         )}
       </AppLayout>

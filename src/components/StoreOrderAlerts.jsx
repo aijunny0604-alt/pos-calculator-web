@@ -3,7 +3,7 @@
 // 실시간 구독은 여기 1곳에서만 → 변경 시 'external-orders-changed' 이벤트로 각 페이지가 reload.
 import { useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
-import { storeAlert } from '@/lib/storeOrderSafety';
+import { storeAlert, exchangeProgress } from '@/lib/storeOrderSafety';
 import { supabaseClient } from '@/lib/supabase';
 
 const SOUND_KEY = 'pos_store_alert_sound';
@@ -90,13 +90,16 @@ export default function StoreOrderAlerts() {
         const o = p.new || {};
         const alert = storeAlert(o);
         const label = alert?.label;
+        if (!alert && exchangeProgress(o)) {
+          setEvent(prev => prev?.orderId === o.id && prev?.claimType === 'EXCHANGE' ? null : prev);
+        }
         if (label && !cancelRef.current.has(alert.key)) {
           // 최근 취소 id만 기억(중복알림 억제). 종일 가동 시 Set 무한증가 방지 — 상한 초과 시 비움.
           if (cancelRef.current.size > 500) cancelRef.current.clear();
           cancelRef.current.add(alert.key);
           if (isStoreAlertSoundOn()) playAlertSound('cancel');
           osNotify(`⚠️ ${label} 발생`, `${o.buyer_name || '구매자'}${o.provider_order_id ? ` · #${o.provider_order_id}` : ''}`, 'cancel');
-          setEvent({ kind: 'cancel', title: `⚠️ ${label} 발생`, name: o.buyer_name || '구매자', sub: o.provider_order_id ? `주문 #${o.provider_order_id}` : '', ts: Date.now() });
+          setEvent({ kind: 'cancel', orderId: o.id, claimType: alert.claimType, title: `⚠️ ${label} 발생`, name: o.buyer_name || '구매자', sub: o.provider_order_id ? `주문 #${o.provider_order_id}` : '', ts: Date.now() });
         }
         window.dispatchEvent(new CustomEvent('external-orders-changed', { detail: p }));
       })

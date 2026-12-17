@@ -1,5 +1,5 @@
 import { isOrderTerminal, PAYMENT_PENDING_STATUSES } from './orderStatus.js';
-import { getClaimInfo } from './storeOrderSafety.js';
+import { getClaimInfo, exchangeProgress, claimSources, storeItemClaims } from './storeOrderSafety.js';
 import { getTodayKST, offsetDateKST } from './utils.js';
 
 export const ORDER_STEPS = ['결제완료', '발주확인', '발송', '배송중', '배송완료'];
@@ -22,8 +22,15 @@ export function storeOrderDateRange(preset, dateFrom, dateTo, today = getTodayKS
 // 대표 주문의 로컬 shipped 값보다 상품별 네이버 배송 상태가 앞설 수 있다.
 // 일부 상품만 완료된 경우 주문 전체를 완료로 올리지 않는다. 원본 DB 값은 수정하지 않는다.
 export function storeOrderStatus(order, items = []) {
-  const base = order?.order_status;
-  if (isOrderTerminal(order)) return base;
+  let base = order?.order_status;
+  const exchange = exchangeProgress(order, items);
+  if (exchange && !exchange.partial && !['CANCELED', 'CANCELED_BY_NOPAYMENT', 'CANCEL_REQUEST', 'RETURNED', 'cancelled'].includes(base)) return exchange.status;
+  if (base === 'EXCHANGED' && exchange?.partial) {
+    const claims = claimSources(order, items);
+    const other = items.find((item, i) => !claims[i]?.progress);
+    base = other?.raw_payload?.productOrder?.productOrderStatus || other?.order_status || 'PARTIAL_EXCHANGE';
+  }
+  if (isOrderTerminal({ order_status: base }) || base === 'PARTIAL_EXCHANGE') return base;
   const sources = items.length ? items : (order?.raw_payload?.productOrder ? [{ raw_payload: order.raw_payload }] : []);
   const statuses = sources.map(item => item.raw_payload?.productOrder?.productOrderStatus || item.order_status || base)
     .filter(status => !['CANCELED', 'CANCELED_BY_NOPAYMENT', 'RETURNED', 'EXCHANGED', 'cancelled'].includes(status));
@@ -42,6 +49,7 @@ export function storeRefreshInterval(orders, itemsByOrder = {}) {
 }
 
 export function isStoreOrderTerminal(order, items = []) {
+  if (exchangeProgress(order, items)?.status === 'EXCHANGE_REDELIVERING') return false;
   return isOrderTerminal({ order_status: storeOrderStatus(order, items) });
 }
 
@@ -49,7 +57,9 @@ export function isStoreOrderTerminal(order, items = []) {
 export function orderStage(o, items = []) {
   const st = storeOrderStatus(o, items);
   const unpaid = PAYMENT_PENDING_STATUSES.has(st);
-  if (o?.naver_cancel_succeeded_at || ['cancelled', 'CANCELED', 'CANCELED_BY_NOPAYMENT', 'CANCEL_REQUEST', 'RETURNED', 'EXCHANGED'].includes(st)) return { stage: -1, canceled: true, unpaid: false };
+  if (!o?.naver_cancel_succeeded_at && st === 'EXCHANGED') return { stage: 4, canceled: false, unpaid: false };
+  if (!o?.naver_cancel_succeeded_at && st === 'EXCHANGE_REDELIVERING') return { stage: 3, canceled: false, unpaid: false };
+  if (o?.naver_cancel_succeeded_at || ['cancelled', 'CANCELED', 'CANCELED_BY_NOPAYMENT', 'CANCEL_REQUEST', 'RETURNED'].includes(st)) return { stage: -1, canceled: true, unpaid: false };
   if (['DELIVERED', 'DELIVERED_COMPLETED', 'PURCHASE_DECIDED'].includes(st)) return { stage: 4, canceled: false, unpaid };
   if (st === 'DELIVERING') return { stage: 3, canceled: false, unpaid };
   if (o?.naver_dispatch_succeeded_at || st === 'shipped' || st === 'DISPATCHED') return { stage: 2, canceled: false, unpaid };
@@ -59,13 +69,14 @@ export function orderStage(o, items = []) {
 
 // 내부 POS 등록은 발송 완료가 아니다. 날짜와 무관한 출고 모니터링 전용 판정.
 export function isStoreAwaitingDispatch(order, items = []) {
-  if (!order || getClaimInfo(order, items)) return false;
+  if (!order || getClaimInfo(order, items) || exchangeProgress(order, items)) return false;
   const state = orderStage(order, items);
   return !state.unpaid && !state.canceled && (state.stage === 0 || state.stage === 1);
 }
 
 export function matchesStoreStage(order, items, key) {
   if (key === 'all') return true;
+  if (key === 'exchange') return !!exchangeProgress(order, items) || storeItemClaims(order, items).some(entry => entry.claim.type === 'EXCHANGE');
   const state = orderStage(order, items);
   const claimed = !!getClaimInfo(order, items);
   if (key === 'cancel') return state.canceled || claimed;
@@ -89,7 +100,8 @@ export function inStoreActivityRange(order, items, range) {
   const inRange = value => value && new Date(value) >= range.from && new Date(value) < range.to;
   return !!(inRange(order.received_at)
     || [order.naver_confirm_succeeded_at, order.naver_dispatch_succeeded_at, order.naver_cancel_succeeded_at, order.naver_dispatch_attempted_at].some(inRange)
-    || isStoreAwaitingDispatch(order, items) || getClaimInfo(order, items));
+    || isStoreAwaitingDispatch(order, items) || getClaimInfo(order, items)
+    || exchangeProgress(order, items)?.status === 'EXCHANGE_REDELIVERING');
 }
 
 export function matchesStoreWidget(order, items, key, now = Date.now()) {
@@ -122,6 +134,7 @@ export function getStoreOrderView(orders, {
   const items = order => itemsByOrder[order.id] || [];
   const matching = orders.filter(order => (providerFilter === 'all' || order.provider === providerFilter) && matchesSearch(order, items(order), query));
   const scoped = matching.filter(order => {
+    if (activityMode && statusFilter === 'exchange') return true;
     if (activityMode) return query || inStoreActivityRange(order, items(order), dateRange);
     if (!dateRange) return true;
     const received = Date.parse(order.received_at);

@@ -1,5 +1,4 @@
-import { useEffect, useState } from 'react';
-import { supabase } from '@/lib/supabase';
+import { useMemo } from 'react';
 
 /**
  * Dashboard 결제 위젯 3종 (pos-payments sandbox 이식)
@@ -17,52 +16,29 @@ const dateKST = (iso) => {
   return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 };
 
-export default function PaymentDashboardSection({ customers = [], setCurrentPage, compact = false }) {
-  const [overdue, setOverdue] = useState([]);
-  const [recent, setRecent] = useState([]);
-  const [ranking, setRanking] = useState([]);
-  const [loaded, setLoaded] = useState(false);
-
-  useEffect(() => {
-    let cancelled = false;
-    Promise.all([
-      supabase.getOverdueRecords(20),
-      supabase.getRecentPayments(10),
-      supabase.getPaymentRecords({ strict: true }),
-    ]).then(([od, rp, allOutstanding]) => {
-      if (cancelled) return;
-      setOverdue(od || []);
-      setRecent(rp || []);
-      // 업체별 미수 집계 TOP 8
-      const map = new Map();
-      for (const r of allOutstanding || []) {
-        if (!r.customer_id) continue;
-        const key = String(r.customer_id);
-        const prev = map.get(key) || { count: 0, balance: 0 };
-        map.set(key, { count: prev.count + 1, balance: prev.balance + Number(r.balance || 0) });
-      }
-      const top = [...map.entries()]
-        .map(([id, v]) => ({
-          customer: customers.find((c) => String(c.id) === id) || { id, name: `#${id}` },
-          ...v,
-        }))
-        .filter(r => r.balance > 0)
-        .sort((a, b) => b.balance - a.balance)
-        .slice(0, 8);
-      setRanking(top);
-      setLoaded(true);
-    }).catch(() => setLoaded(true));
-    return () => { cancelled = true; };
-  }, [customers]);
-
-  if (!loaded) return null;
+export default function PaymentDashboardSection({ customers = [], setCurrentPage, compact = false, records, recent, overdue }) {
+  const ranking = useMemo(() => {
+    // 업체별 미수 집계 TOP 8
+    const map = new Map();
+    for (const r of records) {
+      if (!r.customer_id) continue;
+      const key = String(r.customer_id);
+      const prev = map.get(key) || { count: 0, balance: 0 };
+      map.set(key, { count: prev.count + 1, balance: prev.balance + Number(r.balance || 0) });
+    }
+    return [...map.entries()]
+      .map(([id, v]) => ({
+        customer: customers.find((c) => String(c.id) === id) || { id, name: `#${id}` },
+        ...v,
+      }))
+      .filter(r => r.balance > 0)
+      .sort((a, b) => b.balance - a.balance)
+      .slice(0, 8);
+  }, [customers, records]);
 
   // 모든 섹션이 비어있으면 섹션 전체 숨김 (dashboard 간결성)
   const hasAnything = overdue.length > 0 || recent.length > 0 || ranking.length > 0;
   if (!hasAnything) return null;
-
-  const customerName = (id) => customers.find((c) => String(c.id) === String(id))?.name || `#${id}`;
-  const recordById = (id, records) => records.find((r) => r.id === id);
 
   const Panel = ({ title, emptyMessage, children, maxHeight }) => {
     const hasContent = Array.isArray(children) ? children.some(Boolean) : !!children;

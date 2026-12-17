@@ -33,6 +33,13 @@ ReactDOM.createRoot(document.getElementById('root')).render(
 )
 
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
-  navigator.serviceWorker.register(`${import.meta.env.BASE_URL}offline-worker.js`)
-    .catch(error => console.warn('비상 주문 화면 준비 실패', error))
+  // 첫 접속에서 오프라인용 분할 파일 다운로드가 주문 조회와 경쟁하지 않게 한다.
+  const register = () => {
+    clearTimeout(fallback);
+    window.removeEventListener('pos-initial-read-settled', register);
+    navigator.serviceWorker.register(`${import.meta.env.BASE_URL}offline-worker.js`)
+      .catch(error => console.warn('비상 주문 화면 준비 실패', error))
+  }
+  const fallback = setTimeout(register, 8000)
+  window.addEventListener('pos-initial-read-settled', register)
 }

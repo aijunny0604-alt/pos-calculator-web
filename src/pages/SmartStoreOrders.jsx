@@ -15,7 +15,7 @@ import { findProductCandidates, searchProductChoices } from '@/lib/productMatch'
 import { isOrderDone, isOrderTerminal, isOrderPending, PAYMENT_PENDING_STATUSES } from '@/lib/orderStatus';
 import { ORDER_STEPS, orderStage, storeOrderStatus, isStoreOrderTerminal, getStoreOrderView, matchesStoreWidget, isStoreAwaitingDispatch, storeOrderDateRange } from '@/lib/storeOrderView';
 import { NAVER_COURIERS as DELIVERY_COMPANIES, DEFAULT_COURIER_CODE } from '@/lib/naverCouriers';
-import { getClaimInfo, saveStoreQueue, validateStoreConversion } from '@/lib/storeOrderSafety';
+import { getClaimInfo, exchangeProgress, saveStoreQueue, validateStoreConversion } from '@/lib/storeOrderSafety';
 import SyncMonitorWidget from '@/components/SyncMonitorWidget';
 import StoreShippingDetails from '@/components/StoreShippingDetails';
 import StoreCatalog from '@/components/StoreCatalog';
@@ -227,7 +227,9 @@ const STATUS_LABEL = {
   CANCELED: { label: '취소', color: '#ff4d6d', bg: 'rgba(255,77,109,0.16)' },
   CANCELED_BY_NOPAYMENT: { label: '미입금취소', color: '#ff4d6d', bg: 'rgba(255,77,109,0.16)' },
   RETURNED: { label: '반품', color: '#ec4899', bg: 'rgba(236,72,153,0.16)' },
-  EXCHANGED: { label: '교환', color: '#d946ef', bg: 'rgba(217,70,239,0.16)' },
+  PARTIAL_EXCHANGE: { label: '상품별 상태 확인', color: 'var(--foreground)', bg: 'var(--muted)' },
+  EXCHANGED: { label: '교환 완료', color: 'var(--primary)', bg: 'rgba(13,148,136,0.13)' },
+  EXCHANGE_REDELIVERING: { label: '교환 재배송 중', color: '#3579d4', bg: 'rgba(59,130,246,0.13)' },
 };
 
 // 클레임 종류별 색 — 취소요청=주황 / 반품요청=핑크 / 교환요청=마젠타 (STATUS_LABEL 색과 통일)
@@ -260,6 +262,13 @@ function dispatchErrorHint(err) {
 // 진행단계 스텝퍼 — 카드 상단에 가로로 표시. 지난 단계=초록 체크, 현재=강조, 이후=흐림.
 function OrderStepper({ order, items = [] }) {
   const { stage, canceled, unpaid } = orderStage(order, items);
+  const exchange = exchangeProgress(order, items);
+  if (exchange && !exchange.partial && !canceled) {
+    const meta = STATUS_LABEL[exchange.status];
+    return <div className="px-4 py-2 text-sm font-bold" style={{ background: meta.bg, color: meta.color }}>
+      {exchange.status === 'EXCHANGED' ? '✓ 교환 완료' : '교환품 발송 완료 · 재배송 중'}
+    </div>;
+  }
   // 입금대기 띠 — 단계와 무관하게 항상 위에 붙인다. 발주확인까지 갔어도 돈이 안 들어왔으면 알아야 한다.
   const unpaidBar = unpaid ? (
     <div className="px-4 py-1.5 flex items-center gap-1.5 border-b text-[11px] font-bold"
@@ -932,7 +941,7 @@ export default function SmartStoreOrders({
     return { count, overdue, oldestDays: oldest ? Math.floor((now - oldest) / 86400000) : 0 };
   }, [orderView.matching, itemsByOrder]);
 
-  // 🚨 취소·반품 요청 감시 — 구매자가 취소/반품/교환을 요청한 건(놓치면 큰일).
+  // 🚨 취소·반품·교환 요청 감시 — 구매자가 취소/반품/교환을 요청한 건(놓치면 큰일).
   //   order_status가 취소류이거나, PAYED여도 claimStatus 클레임이 걸린 건(getClaimInfo) 모두 포함.
   //   ⚠️ 검색·마켓 범위의 전체 기간 기준 — 어제 들어온 취소요청도 처리 전엔 계속 보이게.
   const claimWatch = useMemo(() => {
@@ -1193,7 +1202,7 @@ export default function SmartStoreOrders({
     history.retry();
   };
   // 일괄 내부주문 전환 — 대상: 선택 + 네이버 + 미전환 + 미종결
-  const bulkConvertTargets = () => filtered.filter((o) => selectedOrderIds.has(o.id) && o.provider === 'naver' && !o.internal_order_id && !isOrderDone(o));
+  const bulkConvertTargets = () => filtered.filter((o) => selectedOrderIds.has(o.id) && o.provider === 'naver' && !o.internal_order_id && !isOrderDone(o) && !exchangeProgress(o, itemsByOrder[o.id] || []));
   const openBulkConvert = () => {
     if (selectedOrderIds.size === 0) { showToast?.('선택된 주문이 없어요', 'error'); return; }
     if (bulkConvertTargets().length === 0) { showToast?.('전환할 주문이 없어요 (이미 전환됨/종결/비네이버)', 'error'); return; }
@@ -1666,7 +1675,7 @@ export default function SmartStoreOrders({
               hint={`아직 발송 안 한 주문 전부 (결제완료·발주확인, 재고 대기 포함)${shipWatch.overdue > 0 ? ` · 기한 초과 ${shipWatch.overdue}건` : ''}`}
               active={widgetFilter === 'needShip'}
               onClick={() => { setStatusFilter('all'); setWidgetFilter((f) => f === 'needShip' ? 'none' : 'needShip'); }} />
-            <NaverStatBox icon="🚨" label="취소·반품 요청" value={stats.cancelRequest} alert={stats.cancelRequest > 0}
+            <NaverStatBox icon="🚨" label="취소·반품·교환 요청" value={stats.cancelRequest} alert={stats.cancelRequest > 0}
               hint="구매자가 취소·반품·교환을 요청한 주문 — 클릭하면 전체 기간에서 모아보기 (claimStatus 포함)"
               active={widgetFilter === 'cancel'}
               onClick={() => { setWidgetFilter((f) => f === 'cancel' ? 'none' : 'cancel'); setStatusFilter('all'); }} />
@@ -1696,7 +1705,7 @@ export default function SmartStoreOrders({
       </div>
       </>)}
 
-      {/* 🚨 취소·반품 요청 — 위젯 접어도 항상 보이는 빨간 경고. 놓치면 안 되는 건이라 최상단. */}
+      {/* 🚨 취소·반품·교환 요청 — 위젯 접어도 항상 보이는 빨간 경고. 놓치면 안 되는 건이라 최상단. */}
       {claimWatch.count > 0 && (
         <div className="px-3 sm:px-4 pt-1 pb-2">
           <button
@@ -1704,7 +1713,7 @@ export default function SmartStoreOrders({
             className="w-full flex flex-wrap items-center break-keep gap-2 rounded-xl border-2 px-3 py-3 text-left font-black transition-all hover:brightness-105 animate-pulse"
             style={{ background: 'rgba(255,77,109,0.14)', borderColor: '#ff4d6d', color: '#ff4d6d', boxShadow: '0 0 0 3px rgba(255,77,109,0.12)' }}>
             <span className="text-xl">🚨</span>
-            <span className="text-base shrink-0">취소·반품 요청 {claimWatch.count}건</span>
+            <span className="text-base shrink-0">취소·반품·교환 요청 {claimWatch.count}건</span>
             <span className="w-full sm:w-auto min-w-0 font-semibold text-sm opacity-90 order-last sm:order-none">— 구매자 요청 대기 중{claimWatch.names.length ? ` (${claimWatch.names.join(', ')}${claimWatch.count > claimWatch.names.length ? ' 외' : ''})` : ''}</span>
             <span className="ml-auto shrink-0 text-xs font-bold px-2 py-1 rounded-lg" style={{ background: '#ff4d6d', color: '#fff' }}>클릭 = 확인하기</span>
           </button>
@@ -1822,7 +1831,8 @@ export default function SmartStoreOrders({
           <option value="s3">④ 배송중</option>
           <option value="s4">⑤ 배송완료</option>
           <option value="unpaid">입금대기</option>
-          <option value="cancel">취소·반품</option>
+          <option value="cancel">취소·반품·교환 요청</option>
+          <option value="exchange">교환 내역</option>
         </select>
         {/* 정렬 */}
         <select value={sortBy} onChange={(e) => setSortBy(e.target.value)}
@@ -1972,6 +1982,7 @@ export default function SmartStoreOrders({
               const isExpanded = expandedCompactId === order.id;
               const meta = isExpanded ? parseNaverMeta(order, itemsForOrder) : null;
               // 클레임(취소/반품/교환 요청) 행은 좌측 색 액센트 + 배경 틴트로 차별화
+              const rowExchange = exchangeProgress(order, itemsForOrder);
               const rowClaim = getClaimInfo(order, itemsForOrder);
               const rowClaimColor = rowClaim ? (CLAIM_COLORS[rowClaim.type] || '#ff4d6d') : null;
               const rowVisit = isVisitReceiptOrder(order, itemsForOrder);
@@ -2040,6 +2051,7 @@ export default function SmartStoreOrders({
                       style={{ background: statusMeta.bg, color: statusMeta.color }}>
                       {statusMeta.label}
                     </span>
+                    {rowExchange?.partial && <span className="text-xs font-bold" style={{color:STATUS_LABEL[rowExchange.status].color}}>{rowExchange.label}</span>}
                     {(() => {
                       const claim = getClaimInfo(order, itemsForOrder);
                       return claim ? (
@@ -2073,7 +2085,7 @@ export default function SmartStoreOrders({
                   <div className="text-base font-medium opacity-80 whitespace-nowrap text-center flex-shrink-0">{fmtDate(order.received_at)}</div>
                   {/* 액션 — 아이콘 배지. 모바일은 전체폭 한 줄, 데스크탑은 좌측 정렬(행마다 첫 버튼 세로 일치). 내부주문을 맨 앞에 배치 */}
                   <div className="flex gap-1.5 flex-wrap items-center basis-full w-full justify-start lg:basis-auto lg:w-auto lg:justify-start pt-1.5 lg:pt-0 border-t border-[var(--border)]/40 lg:border-0">
-                    {!order.internal_order_id && !isOrderDone(order) && (
+                    {!order.internal_order_id && !isOrderDone(order) && !rowExchange && (
                       <ActionBtn onClick={() => requestConvert(order)} icon={ArrowRight} label="내부주문" variant="primary" title="내부주문 전환" />
                     )}
                     {PENDING_CONFIRM_STATUSES.has(order.order_status) && !order.naver_confirm_succeeded_at && (
@@ -2089,7 +2101,7 @@ export default function SmartStoreOrders({
                         title={isVisitReceiptOrder(order, itemsForOrder) ? '택배로 발송처리 (송장번호 입력)' : '발송처리'} />
                     )}
                     <ActionBtn onClick={() => handleCreateShippingLabel(order)} icon={Printer} label="송장" variant="blue" title="택배 송장" />
-                    {!isOrderDone(order) && (
+                    {!isOrderDone(order) && !rowExchange && (
                       <ActionBtn onClick={() => cancelOrder(order)} icon={Ban} label="취소" variant="red" title="주문 취소(로컬 표시)" />
                     )}
                     {/* 구매자 취소요청 승인 — 네이버 API 호출(환불 확정). CANCEL 클레임 있을 때만 */}
@@ -2348,7 +2360,7 @@ export default function SmartStoreOrders({
                       </div>{/* 본문 스크롤 끝 */}
                       {/* 액션 푸터 — 항상 하단 고정(flex-shrink-0). 고급 버튼 + 닫기 명시 */}
                       <div className="flex gap-2 flex-wrap px-4 py-3 border-t flex-shrink-0" style={{ borderColor: 'var(--border)', background: 'var(--card)' }}>
-                        {!order.internal_order_id && !isOrderDone(order) && (
+                        {!order.internal_order_id && !isOrderDone(order) && !rowExchange && (
                           <button onClick={() => { setExpandedCompactId(null); requestConvert(order); }} className={MODAL_FOOTER_CLASS}
                             style={{ background: ACTION_VARIANTS.primary.bg, color: ACTION_VARIANTS.primary.color, borderColor: ACTION_VARIANTS.primary.border, boxShadow: ACTION_VARIANTS.primary.shadow }}>
                             <ArrowRight className="w-4 h-4" />내부주문
@@ -2376,7 +2388,7 @@ export default function SmartStoreOrders({
                           style={{ background: ACTION_VARIANTS.blue.bg, color: ACTION_VARIANTS.blue.color, borderColor: ACTION_VARIANTS.blue.border }}>
                           <Printer className="w-4 h-4" />송장
                         </button>
-                        {!isOrderDone(order) && (
+                        {!isOrderDone(order) && !rowExchange && (
                           <button onClick={() => { setExpandedCompactId(null); cancelOrder(order); }} className={MODAL_FOOTER_CLASS}
                             style={{ background: ACTION_VARIANTS.red.bg, color: ACTION_VARIANTS.red.color, borderColor: ACTION_VARIANTS.red.border }}>
                             <Ban className="w-4 h-4" />취소
@@ -2413,6 +2425,7 @@ export default function SmartStoreOrders({
           // 조회기간 밖이지만 미처리라 끌어올려진 주문 → 카드에도 표시 (배너 카운트와 동일 헬퍼)
           const pendingOutOfRange = isPendingOutOfRange(order, itemsByOrder[order.id] || [], dateRange);
           // 구매자 클레임(취소/반품/교환 요청)이면 카드 전체를 종류별 색으로 차별화 (한눈에 구분)
+          const cardExchange = exchangeProgress(order, items);
           const cardClaim = getClaimInfo(order, items);
           const claimColor = cardClaim ? (CLAIM_COLORS[cardClaim.type] || '#ff4d6d') : null;
           // 🚫 블랙리스트 구매자 — 카드 전체 진한 빨강 차별화 (클레임 색보다 우선. 즉시 눈에 띄게)
@@ -2444,6 +2457,7 @@ export default function SmartStoreOrders({
                   style={{ background: 'rgba(0,0,0,0.25)', color: statusMeta.color }}>
                   ● {statusMeta.label}
                 </span>
+                {cardExchange?.partial && <span className="text-sm font-bold" style={{color:STATUS_LABEL[cardExchange.status].color}}>{cardExchange.label}</span>}
                 {/* 구매자 클레임(취소/반품/교환 요청) — order_status가 PAYED여도 claimStatus로 잡아 강조 */}
                 {(() => {
                   const claim = getClaimInfo(order, items);
@@ -2785,7 +2799,7 @@ export default function SmartStoreOrders({
               {/* ⑤ 액션 버튼 — 모바일 2열, 데스크탑 4열. 컴팩트 행과 동일한 고급 팔레트(ACTION_VARIANTS)+호버 입체감 */}
               <div className="px-3 py-3 border-t grid grid-cols-2 sm:grid-cols-4 gap-2"
                 style={{ borderColor: 'var(--border)' }}>
-                {!order.internal_order_id && !isOrderDone(order) && (
+                {!order.internal_order_id && !isOrderDone(order) && !cardExchange && (
                   <button
                     onClick={() => requestConvert(order)}
                     className={CARD_ACTION_CLASS}
@@ -2830,7 +2844,7 @@ export default function SmartStoreOrders({
                 >
                   <Printer className="w-4 h-4" />송장
                 </button>
-                {!isOrderDone(order) && (
+                {!isOrderDone(order) && !cardExchange && (
                   <button
                     onClick={() => cancelOrder(order)}
                     className={CARD_ACTION_CLASS}
@@ -3681,7 +3695,7 @@ function StageMonitorBar({ counts, canceled, unpaid = 0, statusFilter, onSelect,
     <div className="rounded-xl border p-3 sm:p-3.5" style={{ background: 'var(--card)', borderColor: 'var(--border)' }}>
       <div className="flex items-center justify-between mb-2 sm:mb-2.5">
         <div className="text-[11px] sm:text-xs font-bold uppercase tracking-wider opacity-70">진행 단계 현황 · 조회 범위 기준</div>
-        {(stageActive || statusFilter === 'cancel' || statusFilter === 'unpaid') && (
+        {(stageActive || statusFilter === 'exchange' || statusFilter === 'cancel' || statusFilter === 'unpaid') && (
           <button onClick={() => onSelect(null)}
             className="text-[10px] sm:text-xs px-2 py-0.5 rounded-full font-semibold"
             style={{ background: 'rgba(0,212,255,0.14)', color: 'var(--primary)', border: '1px solid var(--border)' }}>
@@ -3733,7 +3747,7 @@ function StageMonitorBar({ counts, canceled, unpaid = 0, statusFilter, onSelect,
         <button onClick={onSelectCancel}
           className="mt-2 w-full text-left text-xs px-2.5 py-1.5 rounded-lg font-semibold flex items-center gap-1.5 transition-all hover:opacity-90 active:scale-[0.99]"
           style={{ background: statusFilter === 'cancel' ? 'rgba(255,77,109,0.18)' : 'rgba(255,77,109,0.08)', color: '#ff4d6d', border: statusFilter === 'cancel' ? '2px solid #ff4d6d' : '1px solid rgba(255,77,109,0.3)' }}>
-          <Ban className="w-3.5 h-3.5" /> 취소·반품 {canceled}건 {statusFilter === 'cancel' ? '— 보는 중' : '(클릭=따로 보기)'}
+          <Ban className="w-3.5 h-3.5" /> 취소·반품·교환 요청 {canceled}건 {statusFilter === 'cancel' ? '— 보는 중' : '(클릭=따로 보기)'}
         </button>
       )}
     </div>

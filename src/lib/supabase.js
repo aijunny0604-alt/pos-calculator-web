@@ -94,15 +94,15 @@ export const supabase = {
   },
   logOrderAudit: postAudit,
   // ===== 주문 =====
-  async getOrders() {
+  async getOrders({ signal } = {}) {
     try {
-      return await fetchPosRows(`${SUPABASE_URL}/rest/v1/orders?order=created_at.desc,id.desc`, { headers });
-    } catch (e) { console.error('getOrders:', e); return null; }
+      return await fetchPosRows(`${SUPABASE_URL}/rest/v1/orders?order=created_at.desc,id.desc`, { headers, signal });
+    } catch (e) { if (!signal?.aborted) console.error('getOrders:', e); return null; }
   },
-  async getOrdersSince(since) {
+  async getOrdersSince(since, { signal } = {}) {
     try {
-      return await fetchPosRows(`${SUPABASE_URL}/rest/v1/orders?created_at=gte.${encodeURIComponent(since)}&order=created_at.desc,id.desc`, { headers });
-    } catch (e) { console.error('getOrdersSince:', e); return null; }
+      return await fetchPosRows(`${SUPABASE_URL}/rest/v1/orders?created_at=gte.${encodeURIComponent(since)}&order=created_at.desc,id.desc`, { headers, signal });
+    } catch (e) { if (!signal?.aborted) console.error('getOrdersSince:', e); return null; }
   },
   // 단건 주문 조회 — CustomerDetailModal에서 payment_record.order_id가 캐시에 없을 때 호출.
   // 이전엔 미정의 상태로 호출 → 런타임 크래시 위험. 2026-05-11 code-review Critical #1 fix.
@@ -249,16 +249,16 @@ export const supabase = {
     } catch (e) { console.error('deleteOrder:', e); return null; }
   },
 
-  async probePOSConnection() {
-    const rows = await fetchJSON(`${SUPABASE_URL}/rest/v1/products?select=id&limit=1`, { headers });
+  async probePOSConnection({ signal } = {}) {
+    const rows = await fetchJSON(`${SUPABASE_URL}/rest/v1/products?select=id&limit=1`, { headers, signal });
     return Array.isArray(rows);
   },
 
   // ===== 제품 =====
-  async getProducts() {
+  async getProducts({ signal } = {}) {
     try {
-      return await fetchJSON(`${SUPABASE_URL}/rest/v1/products?order=category,name`, { headers });
-    } catch (e) { console.error('getProducts:', e); return null; }
+      return await fetchJSON(`${SUPABASE_URL}/rest/v1/products?order=category,name`, { headers, signal });
+    } catch (e) { if (!signal?.aborted) console.error('getProducts:', e); return null; }
   },
   async addProduct(product) {
     // 신규 등록 시 초기 설정 금액 기준선 기록 (마이그레이션 006). 단가 변경 모니터링 기준점.
@@ -403,10 +403,10 @@ export const supabase = {
   },
 
   // ===== 거래처 =====
-  async getCustomers({ strict = false } = {}) {
+  async getCustomers({ strict = false, signal } = {}) {
     try {
-      return await fetchPosRows(`${SUPABASE_URL}/rest/v1/customers?order=name.asc,id.asc`, { headers });
-    } catch (e) { if (strict) throw e; console.error('getCustomers:', e); return null; }
+      return await fetchPosRows(`${SUPABASE_URL}/rest/v1/customers?order=name.asc,id.asc`, { headers, signal });
+    } catch (e) { if (strict) throw e; if (!signal?.aborted) console.error('getCustomers:', e); return null; }
   },
   async addCustomer(customer) {
     try {
@@ -796,10 +796,10 @@ export const supabase = {
   },
 
   // ===== 저장된 장바구니 =====
-  async getSavedCarts() {
+  async getSavedCarts({ signal } = {}) {
     try {
-      return await fetchJSON(`${SUPABASE_URL}/rest/v1/saved_carts?order=created_at.desc`, { headers });
-    } catch (e) { console.error('getSavedCarts:', e); return null; }
+      return await fetchJSON(`${SUPABASE_URL}/rest/v1/saved_carts?order=created_at.desc`, { headers, signal });
+    } catch (e) { if (!signal?.aborted) console.error('getSavedCarts:', e); return null; }
   },
   async addSavedCart(cart) {
     try {
@@ -901,6 +901,7 @@ export const supabase = {
       if (filters.invoiceDateFrom) params.append('invoice_date', `gte.${filters.invoiceDateFrom}`);
       if (filters.invoiceDateTo) params.append('invoice_date', `lte.${filters.invoiceDateTo}`);
       if (filters.limit) params.append('limit', String(filters.limit));
+      if (filters.summary) params.append('select', 'id,customer_id,balance,due_date');
       return await fetchPosRows(`${SUPABASE_URL}/rest/v1/payment_records?${params.toString()}`, { headers });
     } catch (e) { console.error('getPaymentRecords:', e); if (filters.strict) throw e; return []; }
   },
@@ -976,7 +977,7 @@ export const supabase = {
   },
 
   // ===== 대시보드 집계 (pos-payments 통합) =====
-  async getTodayPaidTotal() {
+  async getTodayPaidTotal({ strict = false } = {}) {
     try {
       const today = kstDate();
       const rows = await fetchPosRows(
@@ -984,7 +985,7 @@ export const supabase = {
         { headers }
       );
       return rows.reduce((s, r) => s + signedPaymentAmount(r), 0);
-    } catch (e) { console.error('getTodayPaidTotal:', e); return 0; }
+    } catch (e) { console.error('getTodayPaidTotal:', e); if (strict) throw e; return 0; }
   },
   async getOutstandingTotal() {
     try {

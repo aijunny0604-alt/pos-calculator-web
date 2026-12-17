@@ -7,18 +7,32 @@ import legacy from '@vitejs/plugin-legacy'
 
 function posOfflineShell() {
   let config;
+  // 초기 실행에서 분리한 업무 화면도 오프라인 앱 설치 후에는 계속 열 수 있게 한다.
+  const offlinePages = new Set(['AdminPage', 'ShippingLabel', 'CustomerList', 'BurnwayStock', 'StockOverview']);
+  const pageAssets = new Set();
   return {
     name: 'pos-offline-shell',
     apply: 'build',
     configResolved(resolved) { config = resolved; },
+    generateBundle(_, bundle) {
+      function include(chunk) {
+        if (!chunk || chunk.type !== 'chunk' || pageAssets.has(chunk.fileName)) return;
+        pageAssets.add(chunk.fileName);
+        for (const css of chunk.viteMetadata?.importedCss || []) pageAssets.add(css);
+        for (const name of chunk.imports) include(bundle[name]);
+      }
+      for (const chunk of Object.values(bundle)) {
+        if (chunk.type === 'chunk' && offlinePages.has(chunk.name)) include(chunk);
+      }
+    },
     async closeBundle() {
       const output = resolve(config.root, config.build.outDir);
       const html = await readFile(resolve(output, 'index.html'), 'utf8');
       const worker = await readFile(resolve(config.root, 'src/lib/posOfflineWorker.js'), 'utf8');
-      const files = ['index.html', 'move-logo.png', ...Array.from(html.matchAll(/\b(?:src|href)="([^"]+)"/g), match => match[1])
+      const files = ['index.html', 'move-logo.png', ...pageAssets, ...Array.from(html.matchAll(/\b(?:src|href)="([^"]+)"/g), match => match[1])
         .filter(url => url.startsWith(config.base))
         .map(url => url.slice(config.base.length))];
-      const version = createHash('sha256').update(html).update(worker).digest('hex').slice(0, 16);
+      const version = createHash('sha256').update(html).update(worker).update(JSON.stringify(files)).digest('hex').slice(0, 16);
       await writeFile(resolve(output, 'offline-worker.js'), worker.replace('/*POS_OFFLINE_SHELL*/ null', JSON.stringify({ version, files: [...new Set(files)] })));
     },
   };

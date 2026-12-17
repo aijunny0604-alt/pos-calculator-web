@@ -1,7 +1,7 @@
 import { catalogCounts, catalogOld, catalogOptions, catalogState, filterCatalog, optionStock, soldOutOptions } from './storeCatalog.js';
 import { REORDER_KEY, appendShortages, makeReorder, normalizeReorders, validReorderQuantity } from './storeReorder.js';
 import { fetchStoreFinance } from './storeFinance.js';
-import { getClaimInfo } from './storeOrderSafety.js';
+import { storeItemClaims } from './storeOrderSafety.js';
 
 const obj = (properties, required = []) => ({ type: 'object', properties, required });
 const string = description => ({ type: 'string', description });
@@ -69,8 +69,8 @@ export function executeMovisStoreTool(name, args, context, storage = globalThis.
     for(const item of context.externalOrderItems) { const key=String(item.external_order_id); if(!itemsByOrder.has(key)) itemsByOrder.set(key,[]); itemsByOrder.get(key).push(item); }
     const rows = context.externalOrders.flatMap(order => {
       const items=itemsByOrder.get(String(order.id)) || [];
-      let claims=items.map(item=>({item,claim:getClaimInfo(null,[item])})).filter(entry=>entry.claim);
-      if (!claims.length) { const claim=getClaimInfo(order) || (order.order_status==='CANCEL_REQUEST' ? {type:'CANCEL',label:'취소요청',claimStatus:'CANCEL_REQUEST'} : null); if(claim) claims=[{item:null,claim}]; }
+      let claims=storeItemClaims(order,items);
+      if (!claims.length) { const claim=(order.order_status==='CANCEL_REQUEST' ? {type:'CANCEL',label:'취소요청',claimStatus:'CANCEL_REQUEST'} : null); if(claim) claims=[{item:null,claim}]; }
       return claims.filter(({claim})=>!args.type || args.type==='all' || args.type===claim.type).map(({item,claim})=>({orderId:order.provider_order_id || null, productOrderId:item?.provider_product_order_id || null, product:item?.provider_product_name || null, type:claim.type, label:claim.label, status:claim.claimStatus || null, receivedAt:order.received_at || null}));
     });
     const offset=args.offset || 0,limit=args.limit || 30;

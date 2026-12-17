@@ -25,10 +25,37 @@
     <link rel="apple-touch-icon" sizes="180x180" href="/pos-calculator-web/apple-touch-icon.png" />
     <link rel="manifest" href="/pos-calculator-web/manifest.json" />
     <meta name="theme-color" content="#2563eb" />
+    <link rel="preconnect" href="https://jubzppndcclhnvgbvrxr.supabase.co" crossorigin />
     <title>MOVE MOTORS</title>
+    <style>
+      /* React 번들이 도착하기 전, 느린 첫 방문에서만 표시한다. */
+      .move-boot { position:fixed; inset:0; display:grid; place-content:center; justify-items:center;
+        gap:20px; background:radial-gradient(ellipse at 50% 45%,#103442,#091829 55%,#061120);
+        color:#d9fffa; font:600 11px/1.5 system-ui,sans-serif; letter-spacing:.34em;
+        animation:move-boot-in .32s .35s backwards }
+      .move-boot svg { width:94px; height:94px; filter:drop-shadow(0 0 16px #48e6d144) }
+      .move-boot g { transform-origin:32px 32px; animation:move-boot-spin 2.6s linear infinite }
+      @keyframes move-boot-in { from { opacity:0 } }
+      @keyframes move-boot-spin { to { transform:rotate(360deg) } }
+      @media(prefers-reduced-motion:reduce) { .move-boot, .move-boot g { animation:none } }
+    </style>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <div class="move-boot" role="status" aria-label="MOVE MOTORS 실행 중">
+        <svg viewBox="0 0 64 64" fill="none" aria-hidden="true">
+          <circle cx="32" cy="32" r="29" stroke="#87d9eb" stroke-opacity=".45" stroke-width="3" stroke-dasharray="1 4.06" />
+          <circle cx="32" cy="32" r="23" stroke="#87d9eb" stroke-opacity=".22" />
+          <g>
+            <path d="M9 32a23 23 0 0 1 23-23" stroke="#60ffe1" stroke-width="2" stroke-linecap="round" />
+            <circle cx="32" cy="9" r="2.5" fill="#defffb" />
+            <path d="M55 32a23 23 0 0 1-23 23" stroke="#68b6fa" stroke-width="1.5" stroke-linecap="round" />
+          </g>
+          <path d="M17 40 27 24h6l-1 8 7-8h7l-6 16h-5l4-10-9 10h-4l1-9-5 9Z" fill="#e9fffc" />
+        </svg>
+        MOVE MOTORS
+      </div>
+    </div>
     <script type="module" src="/src/main.jsx"></script>
   </body>
 </html>

@@ -1,145 +1,144 @@
 .server-feedback-position {
   position: fixed;
-  z-index: 60;
-  bottom: calc(84px + env(safe-area-inset-bottom, 0px));
-  inset-inline: 12px;
+  z-index: 42;
+  bottom: calc(86px + env(safe-area-inset-bottom, 0px));
+  inset-inline: 14px;
   display: flex;
   justify-content: center;
   pointer-events: none;
 }
 
 @media (min-width: 768px) {
-  .server-feedback-position {
-    /* Align to the content area beside AppLayout's 16rem sidebar. */
-    inset-inline-start: calc(16rem + 12px);
-  }
+  .server-feedback-position { inset-inline-start: calc(16rem + 14px); }
 }
 
 @media (min-width: 1024px) {
-  .server-feedback-position {
-    bottom: max(24px, calc(env(safe-area-inset-bottom, 0px) + 12px));
-  }
+  .server-feedback-position { bottom: calc(28px + env(safe-area-inset-bottom, 0px)); }
+  .server-feedback-position[data-cart] { inset-inline-end: 414px; }
 }
 
 .server-feedback {
-  display: flex;
-  align-items: center;
-  gap: 13px;
   position: relative;
   isolation: isolate;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  width: min(100%, 354px);
   min-width: 0;
-  width: min(100%, 318px);
-  padding: 9px 16px 11px 10px;
-  border: 1px solid #478b87;
-  border-radius: 15px;
-  background: radial-gradient(ellipse at 18% 100%, #103c3b 0%, transparent 58%),
-    linear-gradient(112deg, #10282b, #09191f 76%);
-  color: #e8fffa;
+  padding: 14px 22px 14px 15px;
+  border: 1px solid transparent;
+  border-radius: 22px;
+  color: #f5ffff;
+  background:
+    radial-gradient(ellipse at 12% 0, #145a6266, transparent 64%) padding-box,
+    linear-gradient(115deg, #082430, #09192a 76%, #0c2035) padding-box,
+    linear-gradient(120deg, #a9fff1, #258b98 26%, #23394b 69%, #568db8) border-box;
+  box-shadow: 0 16px 38px -12px #00152680, 0 3px 10px #00122224, inset 0 1px #ffffff14;
   overflow: hidden;
-  box-shadow: 0 12px 30px #00181842, inset 0 1px #a4ffee29;
-  opacity: 1;
-  transform: none;
-  transition: opacity 360ms cubic-bezier(.17, .82, .25, 1),
-    transform 360ms cubic-bezier(.17, .82, .25, 1);
-}
-
-@starting-style {
-  .server-feedback {
-    opacity: 0;
-    transform: translateY(9px) scale(.98);
-  }
-}
-
-.server-feedback[data-exiting] {
-  opacity: 0;
-  transform: translateY(7px) scale(.99);
-  transition-duration: 260ms;
-  transition-timing-function: cubic-bezier(.4, 0, .65, 1);
+  animation: server-feedback-enter 420ms cubic-bezier(.16, 1, .3, 1) backwards;
 }
 
 .server-feedback::before {
   content: "";
   position: absolute;
-  z-index: -1;
   inset: 0;
-  background: repeating-linear-gradient(0deg, transparent 0 4px, #6fffc510 4px 5px);
-  mask-image: linear-gradient(90deg, #000, transparent 86%);
+  z-index: -1;
+  background: radial-gradient(circle, #67f3eb45 .7px, transparent .9px) 0 0 / 6px 6px;
+  mask-image: linear-gradient(100deg, #000, transparent 36%, transparent 74%, #0009);
 }
 
-.server-feedback-portal {
-  position: relative;
-  display: grid;
-  place-items: center;
-  flex: 0 0 58px;
-  height: 48px;
-  overflow: hidden;
-  background: radial-gradient(circle, #71ffc15c 0, #23b99520 30%, transparent 65%);
-  perspective: 130px;
-}
-
-.server-feedback-portal span {
-  --portal-delay: 0ms;
+.server-feedback::after {
+  content: "";
   position: absolute;
-  inset: 8px 12px;
-  border: 1px solid #80fcd6;
-  border-radius: 6px;
-  box-shadow: inset 0 0 7px #54efbf43, 0 0 7px #54efbf66;
-  animation: server-feedback-depth 1840ms linear var(--portal-delay) infinite;
+  inset: 0;
+  z-index: -1;
+  background: linear-gradient(110deg, transparent 25%, #7fffe913, transparent 75%);
+  animation: server-feedback-glint 3.6s ease-in-out infinite;
 }
 
-.server-feedback-portal span:nth-child(2) { --portal-delay: -460ms; }
-.server-feedback-portal span:nth-child(3) { --portal-delay: -920ms; }
-.server-feedback-portal span:nth-child(4) { --portal-delay: -1380ms; }
+.server-feedback-dial {
+  flex: none;
+  width: 60px;
+  height: 60px;
+  background: radial-gradient(circle, #17b39933, transparent 70%);
+}
+.server-feedback-orbit {
+  transform-origin: 32px 32px;
+  animation: server-feedback-turn 2.6s linear infinite;
+  filter: drop-shadow(0 0 3px #41ffe69e);
+}
 
+.server-feedback-body { flex: 1; min-width: 0; }
+.server-feedback-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font: 600 10px/14px ui-monospace, Consolas, monospace;
+  color: #a3bacd;
+  letter-spacing: .07em;
+}
+.server-feedback-meta > :first-child { letter-spacing: .19em; color: #7ce6dd; }
+.server-feedback-meta b { color: #defffa; font-size: 12px; }
 .server-feedback-message {
-  min-width: 0;
-  font-size: .875rem;
+  margin: 3px 0 10px;
+  font-size: 16px;
   font-weight: 650;
   line-height: 1.35;
+  letter-spacing: -.02em;
   overflow-wrap: anywhere;
   word-break: keep-all;
 }
-
 .server-feedback-track {
-  position: absolute;
-  bottom: 0;
-  inset-inline: 12px;
-  height: 2px;
+  display: flex;
+  gap: 4px;
+}
+.server-feedback-track i {
+  flex: 1;
+  height: 3px;
+  background: #ffffff26;
+  border-radius: 8px;
   overflow: hidden;
-  background: #63e8bb28;
+  transition: background-color .28s, box-shadow .28s;
 }
-
-.server-feedback-track::after {
+.server-feedback-track i[data-lit] {
+  background: #6df1da;
+  box-shadow: 0 0 8px #38dec451;
+}
+.server-feedback-track i:not([data-lit])::after {
   content: "";
-  position: absolute;
-  inset: 0 auto 0 0;
-  width: 44%;
-  background: linear-gradient(90deg, transparent, #81ffd6 68%, transparent);
-  animation: server-feedback-scan 1560ms ease-in-out infinite;
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, transparent, #91ede5, transparent);
+  animation: server-feedback-glint 1.55s ease-in-out infinite;
 }
-
-@keyframes server-feedback-depth {
-  0% { opacity: 0; transform: translateZ(-105px) rotate(-9deg); }
-  25% { opacity: .7; }
-  70% { opacity: .65; }
-  100% { opacity: 0; transform: translateZ(58px) rotate(9deg); }
+.server-feedback-track i:nth-child(2)::after { animation-delay: -.98s; }
+.server-feedback-track i:nth-child(3)::after { animation-delay: -.65s; }
+.server-feedback-track i:nth-child(4)::after { animation-delay: -.32s; }
+.server-feedback[data-exiting] {
+  animation: server-feedback-exit 340ms 260ms cubic-bezier(.45, 0, .6, 1) forwards;
 }
-
-@keyframes server-feedback-scan {
-  from { transform: translateX(-105%); }
-  to { transform: translateX(232%); }
+.server-feedback[data-exiting] .server-feedback-orbit { animation-play-state: paused; }
+@keyframes server-feedback-enter {
+  from { opacity: 0; transform: translateY(16px) scale(.97); }
+  to { opacity: 1; transform: none; }
 }
-
+@keyframes server-feedback-exit {
+  to { opacity: 0; transform: translateY(10px) scale(.98); }
+}
+@keyframes server-feedback-turn { to { transform: rotate(360deg); } }
+@keyframes server-feedback-glint {
+  from { transform: translateX(-110%); }
+  to { transform: translateX(110%); }
+}
+@media (max-width: 480px), (max-height: 500px) {
+  .server-feedback { padding: 12px 17px 12px 11px; gap: 11px; border-radius: 19px; }
+  .server-feedback-dial { width: 52px; height: 52px; }
+  .server-feedback-message { font-size: 15px; margin-bottom: 8px; }
+}
 @media (prefers-reduced-motion: reduce) {
-  :root:not([data-move-motion="always"]) .server-feedback { transition: none; }
-  :root:not([data-move-motion="always"]) .server-feedback-portal span,
-  :root:not([data-move-motion="always"]) .server-feedback-track::after {
-    animation: none;
-  }
-
+  :root:not([data-move-motion="always"]) .server-feedback,
+  :root:not([data-move-motion="always"]) .server-feedback::after,
+  :root:not([data-move-motion="always"]) .server-feedback-orbit,
+  :root:not([data-move-motion="always"]) .server-feedback-track i::after { animation: none; }
   :root:not([data-move-motion="always"]) .server-feedback[data-exiting] { visibility: hidden; }
-  :root:not([data-move-motion="always"]) .server-feedback-portal span { opacity: .65; transform: scale(.88); }
-  :root:not([data-move-motion="always"]) .server-feedback-portal span:nth-child(2) { transform: scale(.62); }
-  :root:not([data-move-motion="always"]) .server-feedback-portal span:nth-child(3) { transform: scale(.36); }
-  :root:not([data-move-motion="always"]) .server-feedback-portal span:nth-child(4) { transform: scale(.17); }
 }

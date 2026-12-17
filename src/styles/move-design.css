@@ -639,3 +639,16 @@
  .customer-order-item { display:block; padding:16px; }
  .customer-order-item > p:last-child { border-top:1px solid var(--border); padding-top:12px; margin-top:12px; }
 }
+/* 서버 자료가 아직 도착하지 않은 값과 실제 0을 구분한다. */
+.move-loading-line {
+  display: block;
+  max-width: 100%;
+  border-radius: 6px;
+  background: linear-gradient(105deg, var(--muted) 32%, var(--accent) 48%, var(--muted) 65%);
+  background-size: 240% 100%;
+  animation: move-loading-line 2s ease-in-out infinite;
+}
+@keyframes move-loading-line { from { background-position: 100% 0; } to { background-position: 0 0; } }
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-move-motion="always"]) .move-loading-line { animation: none; }
+}

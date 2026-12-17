@@ -67,3 +67,37 @@ test('core read failures and recovery report the specific resource without retry
     assert.deepEqual(events, [{ result:'failure', resource:'orders' }, { result:'success', resource:'products' }]);
   } finally { globalThis.window = originalWindow; }
 });
+
+test('주문 두 번째 페이지가 실패하면 중간 성공으로 연결 상태를 초기화하지 않는다', async () => {
+  const before = globalThis.window;
+  const events = [];
+  globalThis.window = {dispatchEvent: e => events.push(e.detail)};
+  try {
+    const url = 'https://example.test/rest/v1/orders';
+    await assert.rejects(fetchPosRows(url, {}, async target => {
+      const offset = Number(new URL(target).searchParams.get('offset'));
+      return offset ? new Response('busy', {status:503}) :
+        new Response('[{}]', {headers:{'Content-Range':'0-0/2'}});
+    }), /503/);
+    assert.deepEqual(events, [{result:'failure',resource:'orders'}]);
+    await fetchPosRows(url, {}, async () => new Response('[]'));
+    assert.deepEqual(events.at(-1), {result:'success',resource:'orders'});
+  } finally {globalThis.window = before;}
+});
+
+test('통신 전환으로 취소된 응답은 정상이나 장애로 기록하지 않고 다음 페이지도 읽지 않는다', async () => {
+  const before = globalThis.window;
+  const controller = new AbortController();
+  const events = [];
+  globalThis.window = {dispatchEvent:e => events.push(e.detail)};
+  let reads = 0;
+  try {
+    await assert.rejects(fetchPosRows('https://example.test/rest/v1/orders', {signal:controller.signal}, async () => {
+      reads++;
+      controller.abort();
+      return new Response('[{}]', {headers:{'Content-Range':'0-0/2'}});
+    }), {name:'AbortError'});
+    assert.equal(reads,1);
+    assert.deepEqual(events,[]);
+  } finally {globalThis.window = before;}
+});

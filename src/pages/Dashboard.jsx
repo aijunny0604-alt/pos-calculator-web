@@ -5,6 +5,7 @@ import {
   Banknote, CircleDollarSign, Clock
 } from 'lucide-react';
 import { formatPrice, formatDateTime, getTodayKST, toDateKST } from '@/lib/utils';
+import { customerBalanceSummary } from '@/lib/invoiceLedger';
 import { supabase } from '@/lib/supabase';
 import PaymentDashboardSection from '@/components/dashboard/PaymentDashboardSection';
 import ConnectionBanner from '@/components/dashboard/ConnectionBanner';
@@ -61,19 +62,32 @@ export default function Dashboard({
   }, [savedCarts]);
 
   // ===== 결제 현황 (pos-payments 통합) =====
-  const [paymentStats, setPaymentStats] = useState({ todayPaid: 0, outstanding: 0, overdueCount: 0 });
+  // 핵심 자료가 준비된 뒤 한 번 읽어 카드·순위·스마트 알림이 공유한다.
+  const [payments, setPayments] = useState(null);
+  const [paymentError, setPaymentError] = useState(false);
   useEffect(() => {
+    if (!supabaseConnected) return;
     let cancelled = false;
+    setPaymentError(false);
     Promise.all([
-      supabase.getTodayPaidTotal(),
-      supabase.getOutstandingTotal(),
-      supabase.getOverdueRecords(200),
-    ]).then(([tp, ot, od]) => {
-      if (cancelled) return;
-      setPaymentStats({ todayPaid: tp || 0, outstanding: ot || 0, overdueCount: (od || []).length });
-    }).catch(() => {/* 네트워크 실패 시 0 유지 */});
+      supabase.getPaymentRecords({ strict: true, summary: true }),
+      supabase.getTodayPaidTotal({ strict: true }).catch(() => null),
+      supabase.getRecentPayments(10),
+    ]).then(([records, todayPaid, recent]) => {
+      if (!cancelled) setPayments({ records, todayPaid, recent });
+    }).catch(() => { if (!cancelled) setPaymentError(true); });
     return () => { cancelled = true; };
-  }, []);
+  }, [supabaseConnected]);
+  const paymentStats = useMemo(() => {
+    const records = payments?.records || [];
+    // 기존 due_date < 오늘(한국 날짜), balance > 0 기준. 조회 상한으로 건수가 잘리지 않게 한다.
+    const overdue = records.filter(r => r.due_date && r.due_date < today && Number(r.balance) > 0);
+    return {
+      todayPaid: payments?.todayPaid, outstanding: customerBalanceSummary(records).receivable,
+      overdue, overdueCount: overdue.length,
+    };
+  }, [payments, today]);
+  const paymentPlaceholder = paymentError ? '조회 실패' : '확인 중';
 
   const uncheckedMemos = useMemo(() => {
     return orders
@@ -82,8 +96,9 @@ export default function Dashboard({
   }, [orders]);
 
   // ===== 스마트 알림 (이상 징후 자동 탐지) =====
-  const { alerts: smartAlerts, meta: alertMeta, loading: alertsLoading, refresh: refreshAlerts } = useSmartAlerts({ orders, products, customers });
+  const { alerts: smartAlerts, meta: alertMeta, loading: alertsLoading, refresh: refreshAlerts } = useSmartAlerts({ orders, products, customers, paymentRecords: payments?.records, enabled: supabaseConnected && (!!payments || paymentError) });
 
+  const awaitingSnapshot = !lastOrderReadAt && !supabaseConnected;
   const StatCard = ({ icon: Icon, label, value, sub, color, onClick }) => (
     <button
       onClick={onClick}
@@ -95,8 +110,15 @@ export default function Dashboard({
       </div>
       <div className="flex-1 min-w-0">
         <p className="text-sm" style={{ color: 'var(--muted-foreground)' }}>{label}</p>
-        <p className="text-2xl font-bold mt-0.5" style={{ color: 'var(--foreground)' }}>{value}</p>
-        {sub && <p className="text-xs mt-0.5" style={{ color: 'var(--muted-foreground)' }}>{sub}</p>}
+        {awaitingSnapshot ? (
+          <div className="mt-2 space-y-2" aria-label="자료 확인 중">
+            <span className="move-loading-line h-5 w-20" />
+            <span className="move-loading-line h-2 w-14" />
+          </div>
+        ) : <>
+          <p className="text-2xl font-bold mt-0.5" style={{ color: 'var(--foreground)' }}>{value}</p>
+          {sub && <p className="text-xs mt-0.5" style={{ color: 'var(--muted-foreground)' }}>{sub}</p>}
+        </>}
       </div>
     </button>
   );
@@ -124,7 +146,7 @@ export default function Dashboard({
             {new Date().toLocaleDateString('ko-KR', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' })}
           </p>
         </div>
-        <ConnectionBanner isOnline={supabaseConnected} />
+        <ConnectionBanner isOnline={supabaseConnected} checking={connectionProblem === 'checking'} />
       </div>
       <ServerHealthCard connected={supabaseConnected} connectionProblem={connectionProblem} lastOrderReadAt={lastOrderReadAt} onOpenOrderBackup={onOpenOrderBackup} onOpenRestart={onOpenRestart} />
 
@@ -142,7 +164,7 @@ export default function Dashboard({
         <StatCard
           icon={Banknote}
           label="오늘 입금"
-          value={`${formatPrice(paymentStats.todayPaid)}원`}
+          value={payments && paymentStats.todayPaid == null ? '조회 실패' : payments ? `${formatPrice(paymentStats.todayPaid)}원` : paymentPlaceholder}
           sub="페이먼트 관리 열기"
           color="var(--success)"
           onClick={() => setCurrentPage('customers')}
@@ -150,7 +172,7 @@ export default function Dashboard({
         <StatCard
           icon={CircleDollarSign}
           label="이월 미수"
-          value={`${formatPrice(paymentStats.outstanding)}원`}
+          value={payments ? `${formatPrice(paymentStats.outstanding)}원` : paymentPlaceholder}
           sub="전체 잔금 합계"
           color="var(--warning)"
           onClick={() => setCurrentPage('customers')}
@@ -158,8 +180,8 @@ export default function Dashboard({
         <StatCard
           icon={Clock}
           label="연체"
-          value={`${paymentStats.overdueCount}건`}
-          sub={paymentStats.overdueCount > 0 ? '즉시 확인' : '정상'}
+          value={payments ? `${paymentStats.overdueCount}건` : paymentPlaceholder}
+          sub={!payments ? paymentPlaceholder : paymentStats.overdueCount > 0 ? '즉시 확인' : '정상'}
           color={paymentStats.overdueCount > 0 ? 'var(--destructive)' : 'var(--muted-foreground)'}
           onClick={() => setCurrentPage('customers')}
         />
@@ -189,11 +211,12 @@ export default function Dashboard({
           onClick={() => setCurrentPage('stock')}
         />
         {/* JSR 매입 미입고 — 8번째 칸으로 그리드에 정렬 편입 */}
-        <PurchaseStatusWidget setCurrentPage={setCurrentPage} />
+        <PurchaseStatusWidget enabled={supabaseConnected} setCurrentPage={setCurrentPage} />
       </div>
 
+      {(!awaitingSnapshot || connectionProblem !== 'checking') && <>
       {/* ===== AI 요약·알림 (지능형 섹션) ===== */}
-      <MorningBriefing
+      <MorningBriefing enabled={supabaseConnected}
         orders={orders}
         savedCarts={savedCarts}
         products={products}
@@ -413,7 +436,9 @@ export default function Dashboard({
       </div>
 
       {/* 결제 위젯 — 하단, 작게 */}
-      <PaymentDashboardSection customers={customers} setCurrentPage={setCurrentPage} compact />
+      {payments && <PaymentDashboardSection customers={customers} setCurrentPage={setCurrentPage} compact
+        records={payments.records} recent={payments.recent} overdue={paymentStats.overdue} />}
+      </>}
     </div>
   );
 }

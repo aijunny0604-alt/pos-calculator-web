@@ -4,7 +4,7 @@ import { Wifi, WifiOff } from 'lucide-react';
 // 대시보드 우측 상단 작은 뱃지 (2026-05-12 v4 — 미니 뱃지 형태).
 // 사용자 요청: 전체 바 제거, 우측 상단에 ONLINE/OFFLINE 뱃지만 표시.
 // 마우스 hover 시 부가 정보(마지막 동기화 시각) 툴팁.
-export default function ConnectionBanner({ isOnline }) {
+export default function ConnectionBanner({ isOnline, checking }) {
   const [lastSyncAt, setLastSyncAt] = useState(() => (isOnline ? new Date() : null));
   const prevRef = useRef(isOnline);
   const [, forceTick] = useState(0);
@@ -29,6 +29,12 @@ export default function ConnectionBanner({ isOnline }) {
     if (d < 3600) return `${Math.floor(d / 60)}분 전`;
     return `${Math.floor(d / 3600)}시간 전`;
   };
+
+  if (checking) return (
+    <div role="status" className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold flex-shrink-0 bg-[var(--muted)] text-[var(--muted-foreground)]">
+      <Wifi className="w-3.5 h-3.5" />연결 확인 중
+    </div>
+  );
 
   const tooltip = isOnline
     ? `Supabase 클라우드 실시간 연결 · 마지막 동기화: ${syncAgo()}`

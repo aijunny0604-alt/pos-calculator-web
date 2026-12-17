@@ -24,19 +24,24 @@ function writeAiCache(sig, line) {
   try { localStorage.setItem(AI_CACHE_KEY, JSON.stringify({ ts: Date.now(), sig, line })); } catch { /* quota */ }
 }
 
-export default function MorningBriefing({ orders = [], savedCarts = [], products = [], customers = [], setCurrentPage }) {
+export default function MorningBriefing({ enabled = true, orders = [], savedCarts = [], products = [], customers = [], setCurrentPage }) {
   // 네이버 스마트스토어 주문 (별도 비동기 fetch — Dashboard prop에 없음)
   const [naverStats, setNaverStats] = useState(null);
   useEffect(() => {
+    if (!enabled) return;
     let alive = true;
     (async () => {
       try {
-        const ext = await supabase.getExternalOrders?.({ limit: 200 });
+        const ext = await supabase.getExternalOrders?.({
+          limit: 200,
+          select: 'order_status,internal_order_id,naver_dispatch_succeeded_at,buyer_name,dispatch_due_date,detail_due:raw_payload->productOrder->>dispatchDueDate,raw_due:raw_payload->>dispatchDueDate,cancel_request:raw_payload->>cancelRequest',
+          strict: true,
+        });
         if (alive && Array.isArray(ext)) setNaverStats(computeNaverBriefing(ext));
       } catch (e) { console.warn('[MorningBriefing] 네이버 주문 조회 실패:', e); }
     })();
     return () => { alive = false; };
-  }, []);
+  }, [enabled]);
 
   const briefing = useMemo(() => {
     const today = getTodayKST();

@@ -23,14 +23,14 @@ function writeCache(alerts, meta) {
   } catch { /* quota 초과 시 무시 */ }
 }
 
-export default function useSmartAlerts({ orders = [], products = [], customers = [] }) {
+export default function useSmartAlerts({ orders = [], products = [], customers = [], paymentRecords, enabled = true }) {
   const [alerts, setAlerts] = useState([]);
   const [meta, setMeta] = useState(null);
   const [loading, setLoading] = useState(true);
   const runRef = useRef(false);
 
   const run = useCallback(async (force = false) => {
-    if (runRef.current) return;
+    if (!enabled || runRef.current) return;
     // 캐시 확인
     if (!force) {
       const cached = readCache();
@@ -55,14 +55,14 @@ export default function useSmartAlerts({ orders = [], products = [], customers =
 
       // paymentRecords & customerReturns 비동기 fetch (Dashboard에 없는 데이터)
       const [prRes, crRes] = await Promise.all([
-        supabase.getPaymentRecords?.({}) || Promise.resolve([]),
+        force || !paymentRecords ? supabase.getPaymentRecords({ summary: true, strict: true }) : paymentRecords,
         supabase.getCustomerReturns?.() || Promise.resolve([]),
       ]);
-      const paymentRecords = Array.isArray(prRes) ? prRes : [];
+      const balances = Array.isArray(prRes) ? prRes : [];
       const customerReturns = Array.isArray(crRes) ? crRes : [];
 
       // 1. 이상 징후 탐지
-      const anomalies = detectAnomalies({ products, customers, orders, paymentRecords, customerReturns });
+      const anomalies = detectAnomalies({ products, customers, orders, paymentRecords: balances, customerReturns });
 
       // 2. 품절 예측 (14일 이내)
       const stockForecast = getStockCoverageForecast(products, orders, { periodDays: 30, maxDaysLeft: 14 });
@@ -113,14 +113,14 @@ export default function useSmartAlerts({ orders = [], products = [], customers =
       setLoading(false);
       runRef.current = false;
     }
-  }, [orders, products, customers]);
+  }, [orders, products, customers, enabled, paymentRecords]);
 
   useEffect(() => {
     // orders 로드 후 실행 (빈 배열이면 대기)
     if (orders.length > 0 || products.length > 0) {
       run();
     }
-  }, [orders.length, products.length]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [orders.length, products.length, enabled]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return { alerts, meta, loading, refresh: () => run(true) };
 }

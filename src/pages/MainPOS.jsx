@@ -28,6 +28,7 @@ const NAVER_AUTO_CATEGORY = '네이버 자동등록';
 
 export default function MainPOS({
   products: externalProducts = [],
+  loadingCatalog = false,
   cart,
   setCart,
   priceType,
@@ -639,7 +640,7 @@ export default function MainPOS({
             <button aria-pressed={favoritesOnly} onClick={()=>setFavoritesOnly(v=>!v)}>★ 즐겨찾기</button>
           </div>
           <div className="mt-2 text-xs" style={{ color: 'var(--muted-foreground)' }}>
-            {filteredProducts.length}개 제품
+            {loadingCatalog ? '상품 확인 중' : `${filteredProducts.length}개 제품`}
             {aiSearch && searchTerm.trim() && (
               <span className="ml-1.5 font-semibold" style={{ color: 'var(--warning)' }}>· ⚡ 관련도순</span>
             )}
@@ -688,7 +689,20 @@ export default function MainPOS({
             setCart(prev=>{const next=prev.map(i=>({...i}));for(const item of result.items){const found=next.find(i=>i.id===item.id);if(found)found.quantity+=item.quantity;else next.push(item);}return next;});
             showToast?.('현재 단가로 주문 목록에 추가했습니다. 수량과 재고를 확인해주세요.','success');
           }}><strong>{order.customerName||order.customer_name||'일반 고객'}</strong><small>{String(order.created_at||order.createdAt||'').slice(0,10)} · {(order.items||[]).length}개 품목 추가</small></button>)}</div></details>}
-          {Object.keys(groupedProducts).length === 0 ? (
+          {loadingCatalog ? (
+            <div className="divide-y divide-[var(--border)] rounded-xl border border-[var(--border)] bg-[var(--card)]" aria-hidden="true">
+              {[64, 48, 70, 55, 60].map(width => (
+                <div key={width} className="flex items-center gap-4 p-5">
+                  <span className="move-loading-line h-9 w-9" />
+                  <span className="flex-1 space-y-2">
+                    <span className="move-loading-line h-3" style={{ width: width + '%' }} />
+                    <span className="move-loading-line h-2 w-1/4" />
+                  </span>
+                  <span className="move-loading-line h-7 w-14" />
+                </div>
+              ))}
+            </div>
+          ) : Object.keys(groupedProducts).length === 0 ? (
             <div className="flex flex-col items-center justify-center py-16">
               <Package className="w-12 h-12 mb-3" style={{ color: 'var(--muted-foreground)' }} />
               <p style={{ color: 'var(--muted-foreground)' }}>검색 결과가 없습니다</p>
