@@ -1,3 +1,4 @@
+import './OrderHistorySummary.css';
 import MotionBackdrop from '@/components/ui/MotionBackdrop';
 import { itemDiscountText, orderDiscountText } from '@/lib/discount';
 import PriceTypeBadge from '@/components/PriceTypeBadge';
@@ -32,6 +33,29 @@ const DELIVERY_COMPANIES_FOR_DISPATCH = NAVER_COURIERS;
 function CountNumber({ value, duration = 700 }) {
   const n = useCountUp(Number(value) || 0, duration);
   return <>{Number(n).toLocaleString('ko-KR')}</>;
+}
+
+function OrderSummaryCard({ icon: Icon, label, value, unit = '원', note, previous, tone = 'neutral', onClick, pressed }) {
+  const Tag = onClick ? 'button' : 'div';
+  const buttonProps = onClick ? { type: 'button', onClick, 'aria-pressed': pressed } : {};
+  return (
+    <Tag className="order-summary-card" data-tone={tone} {...buttonProps}>
+      <div className="order-summary-label">
+        <span className="order-summary-icon"><Icon aria-hidden="true" /></span>
+        <span>{label}</span>
+      </div>
+      <div className="order-summary-amount">
+        <span><CountNumber value={value} /></span>
+        <span className="order-summary-unit">{unit}</span>
+      </div>
+      {(previous || note) && (
+        <div className="order-summary-note">
+          {previous && <del>{previous}</del>}
+          {note && <span>{note}</span>}
+        </div>
+      )}
+    </Tag>
+  );
 }
 
 // 스토어(네이버 등) 내부주문 전환 시 자동 기입되는 메모 식별 — 사용자 메모가 아니므로
@@ -790,219 +814,40 @@ export default function OrderHistory({
           }`}
         >
           <div className="px-2 sm:px-4 pb-4 space-y-3">
-            {/* Stats cards */}
-            <div className="grid grid-cols-2 lg:grid-cols-5 gap-2 sm:gap-3 overflow-hidden">
-              <div
-                className="rounded-xl p-3 sm:p-4 border transition-all hover:-translate-y-0.5"
-                style={{
-                  background: 'linear-gradient(135deg, color-mix(in srgb, var(--foreground) 6%, var(--card)), var(--card))',
-                  borderColor: 'var(--border)',
-                  boxShadow: '0 4px 16px rgba(0,0,0,0.04)',
-                }}
-              >
-                <p className="text-xs sm:text-sm flex items-center gap-1.5 mb-1.5 font-bold" style={{ color: 'var(--muted-foreground)' }}>
-                  <FileText className="w-3.5 h-3.5" />
-                  {dateFilter === 'all' ? '총 주문' : '조회 주문'}
-                </p>
-                <p
-                  className="font-black text-2xl sm:text-3xl leading-tight tabular-nums flex items-baseline gap-1"
-                  style={{ color: 'var(--foreground)' }}
-                >
-                  <CountNumber value={filteredOrders.length} />
-                  <span className="text-sm sm:text-base font-bold opacity-70">건</span>
-                </p>
-                {dateFilter !== 'all' && (
-                  <p className="text-[11px] mt-1" style={{ color: 'var(--muted-foreground)' }}>
-                    전체 {orders.length}건
-                  </p>
-                )}
+            <div className="order-summary-scroll" role="region" aria-label="주문 요약" tabIndex={isHeaderCollapsed ? -1 : 0}
+              inert={isHeaderCollapsed ? '' : undefined}>
+              <div className="order-summary-grid">
+                <OrderSummaryCard icon={FileText} label={dateFilter === 'all' ? '총 주문' : '조회 주문'}
+                  value={filteredOrders.length} unit="건"
+                  note={dateFilter !== 'all' && `전체 ${orders.length}건`} />
+                <OrderSummaryCard icon={Calculator} label={dateFilter === 'all' ? '총 매출' : '조회 매출'} tone="sales"
+                  value={filteredTotalSales - filteredTotalReturned}
+                  previous={filteredTotalReturned > 0 && `${formatPrice(filteredTotalSales)}원`}
+                  note={dateFilter !== 'all' && `전체 ${formatPrice(totalSales - totalReturned)}원`} />
+                <OrderSummaryCard icon={Receipt} label="공급가액" tone="supply"
+                  value={calcExVat(filteredTotalSales - filteredTotalReturned)} />
+                <OrderSummaryCard icon={Receipt} label="부가세" tone="tax"
+                  value={(filteredTotalSales - filteredTotalReturned) - calcExVat(filteredTotalSales - filteredTotalReturned)} />
+                <OrderSummaryCard icon={RotateCcw} label={`반품 처리 (${filterReturnStats.count}건)`}
+                  value={-filterReturnStats.total} tone={showReturnsOnly || filterReturnStats.total > 0 ? 'returns' : 'neutral'}
+                  note={dateFilter !== 'all' && `전체 ${totalReturned > 0 ? '-' : ''}${formatPrice(totalReturned)}원 (${totalReturnCount}건)`}
+                  pressed={showReturnsOnly}
+                  onClick={() => { setShowReturnsOnly(prev => !prev); setMemoFilter('off'); setSelectedOrders([]); }} />
+                <OrderSummaryCard icon={FileText} label={memoFilter === 'unchecked'
+                  ? `미확인 메모 (${filteredMemoUnchecked}건)`
+                  : `${memoFilter === 'all' ? '전체 메모' : '메모'} (${filteredMemoCount}건)`}
+                  value={memoFilter === 'unchecked' ? filteredMemoUnchecked : filteredMemoCount} unit="건"
+                  tone={memoFilter === 'unchecked' ? 'unread' : memoFilter === 'all' || filteredMemoCount > 0 ? 'supply' : 'neutral'}
+                  note={dateFilter !== 'all' && `전체 미확인 ${totalMemoUnchecked}건 / ${totalMemoCount}건`}
+                  pressed={memoFilter !== 'off'}
+                  onClick={() => {
+                    const next = memoFilter === 'off' ? 'unchecked' : memoFilter === 'unchecked' ? 'all' : 'off';
+                    setShowReturnsOnly(false);
+                    setSelectedOrders([]);
+                    setMemoFilter(next);
+                    if (next === 'unchecked') setDateFilter('all');
+                  }} />
               </div>
-
-              <div
-                className="rounded-xl p-3 sm:p-4 border transition-all hover:-translate-y-0.5"
-                style={{
-                  background: 'linear-gradient(135deg, color-mix(in srgb, var(--success) 12%, var(--card)), color-mix(in srgb, var(--success) 4%, var(--card)))',
-                  borderColor: 'color-mix(in srgb, var(--success) 30%, var(--border))',
-                  boxShadow: '0 4px 20px color-mix(in srgb, var(--success) 12%, transparent)',
-                }}
-              >
-                <p className="text-xs sm:text-sm flex items-center gap-1.5 mb-1.5 font-bold" style={{ color: 'var(--muted-foreground)' }}>
-                  <Calculator className="w-3.5 h-3.5" />
-                  {dateFilter === 'all' ? '총 매출' : '조회 매출'}
-                </p>
-                <p
-                  className="font-black text-2xl sm:text-3xl leading-tight tabular-nums flex items-baseline gap-1 truncate"
-                  style={{ color: 'var(--success)', textShadow: '0 0 24px color-mix(in srgb, var(--success) 30%, transparent)' }}
-                >
-                  <CountNumber value={filteredTotalSales - filteredTotalReturned} />
-                  <span className="text-sm sm:text-base font-bold opacity-80">원</span>
-                </p>
-                {filteredTotalReturned > 0 && (
-                  <p className="text-[11px] line-through mt-1" style={{ color: 'var(--muted-foreground)' }}>
-                    {formatPrice(filteredTotalSales)}원
-                  </p>
-                )}
-                {dateFilter !== 'all' && (
-                  <p className="text-[11px] mt-1" style={{ color: 'var(--muted-foreground)' }}>
-                    전체 {formatPrice(totalSales - totalReturned)}원
-                  </p>
-                )}
-              </div>
-
-              <div
-                className="rounded-xl p-3 sm:p-4 border transition-all hover:-translate-y-0.5"
-                style={{
-                  background: 'linear-gradient(135deg, color-mix(in srgb, var(--primary) 12%, var(--card)), color-mix(in srgb, var(--primary) 4%, var(--card)))',
-                  borderColor: 'color-mix(in srgb, var(--primary) 30%, var(--border))',
-                  boxShadow: '0 4px 20px color-mix(in srgb, var(--primary) 12%, transparent)',
-                }}
-              >
-                <p className="text-xs sm:text-sm flex items-center gap-1.5 mb-1.5 font-bold" style={{ color: 'var(--muted-foreground)' }}>
-                  <Receipt className="w-3.5 h-3.5" />
-                  공급가액
-                </p>
-                <p
-                  className="font-black text-2xl sm:text-3xl leading-tight tabular-nums flex items-baseline gap-1 truncate"
-                  style={{ color: 'var(--primary)', textShadow: '0 0 24px color-mix(in srgb, var(--primary) 30%, transparent)' }}
-                >
-                  <CountNumber value={calcExVat(filteredTotalSales - filteredTotalReturned)} />
-                  <span className="text-sm sm:text-base font-bold opacity-80">원</span>
-                </p>
-              </div>
-
-              <div
-                className="rounded-xl p-3 sm:p-4 border transition-all hover:-translate-y-0.5"
-                style={{
-                  background: 'linear-gradient(135deg, color-mix(in srgb, var(--purple) 14%, var(--card)), color-mix(in srgb, var(--purple) 4%, var(--card)))',
-                  borderColor: 'color-mix(in srgb, var(--purple) 32%, var(--border))',
-                  boxShadow: '0 4px 20px color-mix(in srgb, var(--purple) 14%, transparent)',
-                }}
-              >
-                <p className="text-xs sm:text-sm flex items-center gap-1.5 mb-1.5 font-bold" style={{ color: 'var(--muted-foreground)' }}>
-                  <Receipt className="w-3.5 h-3.5" />
-                  부가세
-                </p>
-                <p
-                  className="font-black text-2xl sm:text-3xl leading-tight tabular-nums flex items-baseline gap-1 truncate"
-                  style={{ color: 'var(--purple)', textShadow: '0 0 24px color-mix(in srgb, var(--purple) 30%, transparent)' }}
-                >
-                  <CountNumber
-                    value={(filteredTotalSales - filteredTotalReturned) - calcExVat(filteredTotalSales - filteredTotalReturned)}
-                  />
-                  <span className="text-sm sm:text-base font-bold opacity-80">원</span>
-                </p>
-              </div>
-
-              <button
-                aria-pressed={showReturnsOnly}
-                onClick={() => { setShowReturnsOnly(prev => !prev); setMemoFilter('off'); setSelectedOrders([]); }}
-                className="rounded-xl p-3 sm:p-4 border text-left transition-all hover:-translate-y-0.5"
-                style={{
-                  background: showReturnsOnly
-                    ? 'linear-gradient(135deg, color-mix(in srgb, var(--warning) 28%, var(--card)), color-mix(in srgb, var(--warning) 12%, var(--card)))'
-                    : filteredTotalReturned > 0
-                      ? 'linear-gradient(135deg, color-mix(in srgb, var(--warning) 14%, var(--card)), color-mix(in srgb, var(--warning) 4%, var(--card)))'
-                      : 'linear-gradient(135deg, color-mix(in srgb, var(--foreground) 6%, var(--card)), var(--card))',
-                  borderColor: showReturnsOnly
-                    ? 'var(--warning)'
-                    : filteredTotalReturned > 0
-                      ? 'color-mix(in srgb, var(--warning) 40%, var(--border))'
-                      : 'var(--border)',
-                  boxShadow: showReturnsOnly
-                    ? '0 0 0 1px var(--warning), 0 4px 24px color-mix(in srgb, var(--warning) 25%, transparent)'
-                    : filteredTotalReturned > 0
-                      ? '0 4px 18px color-mix(in srgb, var(--warning) 12%, transparent)'
-                      : '0 4px 16px rgba(0,0,0,0.04)',
-                }}
-              >
-                <p
-                  className="text-xs sm:text-sm flex items-center gap-1.5 mb-1.5 font-bold"
-                  style={{ color: filterReturnStats.total > 0 || showReturnsOnly ? 'var(--warning)' : 'var(--muted-foreground)' }}
-                >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  반품 처리 ({filterReturnStats.count}건)
-                  {showReturnsOnly && <span className="ml-1 text-[10px] font-bold">필터 ON</span>}
-                </p>
-                <p
-                  className="font-black text-2xl sm:text-3xl leading-tight tabular-nums flex items-baseline gap-1 truncate"
-                  style={{
-                    color: filterReturnStats.total > 0 || showReturnsOnly ? 'var(--warning)' : 'var(--muted-foreground)',
-                    textShadow: filterReturnStats.total > 0 || showReturnsOnly ? '0 0 24px color-mix(in srgb, var(--warning) 30%, transparent)' : 'none',
-                  }}
-                >
-                  {filterReturnStats.total > 0 ? (
-                    <>
-                      <span>-</span>
-                      <CountNumber value={filterReturnStats.total} />
-                      <span className="text-sm sm:text-base font-bold opacity-80">원</span>
-                    </>
-                  ) : (
-                    <>
-                      <span>0</span>
-                      <span className="text-sm sm:text-base font-bold opacity-80">원</span>
-                    </>
-                  )}
-                </p>
-                {dateFilter !== 'all' && (
-                  <p className="text-[11px] mt-1" style={{ color: 'var(--muted-foreground)' }}>
-                    전체 {totalReturned > 0 ? `-${formatPrice(totalReturned)}원` : '0원'} ({totalReturnCount}건)
-                  </p>
-                )}
-              </button>
-
-              <button
-                onClick={() => { setShowReturnsOnly(false); setSelectedOrders([]); setMemoFilter(prev => {
-                  const next = prev === 'off' ? 'unchecked' : prev === 'unchecked' ? 'all' : 'off';
-                  if (next === 'unchecked') setDateFilter('all');
-                  return next;
-                }); }}
-                className="rounded-xl p-3 sm:p-4 border text-left transition-all hover:-translate-y-0.5"
-                style={{
-                  background: memoFilter === 'unchecked'
-                    ? 'linear-gradient(135deg, color-mix(in srgb, var(--destructive) 18%, var(--card)), color-mix(in srgb, var(--destructive) 6%, var(--card)))'
-                    : memoFilter === 'all'
-                      ? 'linear-gradient(135deg, color-mix(in srgb, var(--primary) 18%, var(--card)), color-mix(in srgb, var(--primary) 6%, var(--card)))'
-                      : filteredMemoUnchecked > 0
-                        ? 'linear-gradient(135deg, color-mix(in srgb, var(--destructive) 8%, var(--card)), var(--card))'
-                        : 'linear-gradient(135deg, color-mix(in srgb, var(--foreground) 6%, var(--card)), var(--card))',
-                  borderColor: memoFilter === 'unchecked'
-                    ? 'var(--destructive)'
-                    : memoFilter === 'all'
-                      ? 'var(--primary)'
-                      : filteredMemoUnchecked > 0
-                        ? 'color-mix(in srgb, var(--destructive) 30%, var(--border))'
-                        : 'var(--border)',
-                  boxShadow: memoFilter !== 'off'
-                    ? `0 0 0 1px ${memoFilter === 'unchecked' ? 'var(--destructive)' : 'var(--primary)'}, 0 4px 24px color-mix(in srgb, ${memoFilter === 'unchecked' ? 'var(--destructive)' : 'var(--primary)'} 22%, transparent)`
-                    : '0 4px 16px rgba(0,0,0,0.04)',
-                }}
-              >
-                <p
-                  className="text-xs sm:text-sm flex items-center gap-1.5 mb-1.5 font-bold"
-                  style={{ color: memoFilter === 'unchecked' ? 'var(--destructive)' : filteredMemoCount > 0 || memoFilter === 'all' ? 'var(--primary)' : 'var(--muted-foreground)' }}
-                >
-                  <FileText className="w-3.5 h-3.5" />
-                  {memoFilter === 'unchecked' ? `미확인 (${filteredMemoUnchecked}건)` : `메모 (${filteredMemoCount}건)`}
-                  {memoFilter !== 'off' && <span className="ml-1 text-[10px] font-bold">{memoFilter === 'unchecked' ? '미확인' : '전체'}</span>}
-                </p>
-                <p
-                  className="font-black text-2xl sm:text-3xl leading-tight tabular-nums flex items-baseline gap-1"
-                  style={{
-                    color: memoFilter === 'unchecked' ? 'var(--destructive)' : filteredMemoCount > 0 || memoFilter === 'all' ? 'var(--primary)' : 'var(--muted-foreground)',
-                    textShadow: memoFilter !== 'off' ? `0 0 24px color-mix(in srgb, ${memoFilter === 'unchecked' ? 'var(--destructive)' : 'var(--primary)'} 30%, transparent)` : 'none',
-                  }}
-                >
-                  <CountNumber
-                    value={memoFilter === 'unchecked' ? filteredMemoUnchecked : filteredMemoCount}
-                  />
-                  <span className="text-sm sm:text-base font-bold opacity-80">건</span>
-                </p>
-                {dateFilter !== 'all' && (
-                  <p className="text-[11px] mt-1" style={{ color: 'var(--muted-foreground)' }}>
-                    전체 미확인 {totalMemoUnchecked}건 / {totalMemoCount}건
-                  </p>
-                )}
-              </button>
             </div>
 
             {/* Date filter buttons */}
