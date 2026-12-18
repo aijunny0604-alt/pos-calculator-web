@@ -997,7 +997,7 @@ export default function OrderHistory({
             </p>
           </div>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 items-start">
             {filteredOrders.map((order) => {
               const blacklistInfo = getBlacklistInfo(order.customerName);
               const isBlacklist = blacklistInfo?.isBlacklist;
@@ -1093,19 +1093,16 @@ export default function OrderHistory({
                     />
                   )}
 
-                  {/* Returned badge (top-right corner ribbon) */}
-                  {isReturned && (
-                    <div
-                      className="absolute top-2 right-2 z-10 px-2 py-1 rounded-full text-[10px] font-bold flex items-center gap-1 shadow-sm"
-                      style={{ background: '#f59e0b', color: 'white' }}
-                    >
-                      <RotateCcw className="w-3 h-3" />
-                      반품
-                    </div>
-                  )}
+                  <div className="order-history-card-tools">
+                    {onDeleteOrder && deleteConfirm !== order.orderNumber && (
+                      <button type="button" aria-label="주문 삭제" title="주문 삭제"
+                        onClick={(e) => { e.stopPropagation(); setDeleteConfirm(order.orderNumber); }}>
+                        <Trash2 size={15} aria-hidden="true" />
+                      </button>
+                    )}
+                  </div>
 
-                  {/* Top row: checkbox + customer name (big) + order number + price type + amount */}
-                  <div className="order-card-heading flex items-start gap-3 mb-3" data-discounted={discount.hasDiscount || undefined}>
+                  <div className="order-card-heading flex items-start gap-3 mb-3" data-discounted={discount.hasDiscount || undefined} data-tools={onDeleteOrder ? true : undefined}>
                     <input
                       type="checkbox"
                       checked={isSelected}
@@ -1249,6 +1246,7 @@ export default function OrderHistory({
                         </div>
                       )}
 
+                      {isReturned && <span className="order-history-return-tag mb-1"><RotateCcw size={12} aria-hidden="true" />반품</span>}
                       {/* 주문번호 + 날짜 (작게) */}
                       <div className="flex items-center gap-2 flex-wrap">
                         <span className="text-xs truncate" style={{ color: 'var(--muted-foreground)' }}>
@@ -1419,7 +1417,7 @@ export default function OrderHistory({
 
 
                   {/* Action buttons */}
-                  <div className="flex gap-2 flex-wrap" onClick={(e) => e.stopPropagation()}>
+                  <div className="order-history-actions flex flex-wrap" onClick={(e) => e.stopPropagation()}>
                     <button
                       onClick={() => onViewOrder(order, filteredOrders)}
                       className="flex-1 py-2 rounded-lg text-xs font-medium whitespace-nowrap flex items-center justify-center gap-1.5 transition-colors hover:bg-[var(--accent)] border"
@@ -1511,15 +1509,6 @@ export default function OrderHistory({
                       </button>
                     )}
 
-                    {deleteConfirm !== order.orderNumber && (
-                      <button
-                        onClick={() => setDeleteConfirm(order.orderNumber)}
-                        className="flex items-center justify-center gap-1.5 px-2.5 py-1.5 border rounded-lg text-xs transition-colors"
-                        style={{ borderColor: 'color-mix(in srgb, var(--destructive) 30%, transparent)', color: 'var(--destructive)' }}
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    )}
                   </div>
 
                   {/* 결제수단 선택 인라인 패널 */}

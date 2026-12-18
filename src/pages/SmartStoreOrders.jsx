@@ -1,3 +1,4 @@
+import './SmartStoreOrdersSummary.css';
 import MotionBackdrop from '@/components/ui/MotionBackdrop';
 // 네이버 스마트스토어 주문 페이지 (Phase 1 MVP)
 // - Realtime 구독으로 새 주문 즉시 표시
@@ -6,7 +7,7 @@ import MotionBackdrop from '@/components/ui/MotionBackdrop';
 // - Mock 데이터 주입 (Phase 1 — API 키 받기 전 테스트용)
 
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
-import { Camera, ShoppingBag, RefreshCw, Search, Check, X, AlertTriangle, Package, ArrowRight, Bell, BellOff, FlaskConical, ClipboardCheck, Truck, ExternalLink, Printer, Menu, Ban, Copy, Maximize2, Minimize2, Store, Clock, List, LayoutGrid, PanelsTopLeft } from 'lucide-react';
+import { Camera, ShoppingBag, RefreshCw, Search, Check, X, AlertTriangle, Package, ArrowRight, Bell, BellOff, FlaskConical, ClipboardCheck, Truck, ExternalLink, Printer, Menu, Ban, Copy, Maximize2, Minimize2, Store, Clock, List, LayoutGrid, PanelsTopLeft, ChevronDown } from 'lucide-react';
 import { supabase, supabaseClient } from '@/lib/supabase';
 import { validPackingBadge } from '@/lib/orderPacking';
 import { playAlertSound, isStoreAlertSoundOn, setStoreAlertSound } from '@/components/StoreOrderAlerts';
@@ -500,17 +501,8 @@ export default function SmartStoreOrders({
     setViewMode(next);
     try { localStorage.setItem('smartstore_view_mode', next); } catch {}
   };
-  // 상단 위젯(KPI·네이버 관리자·진행단계) 접기/펼치기 — localStorage 영구 저장
-  const [widgetsCollapsed, setWidgetsCollapsed] = useState(() => {
-    try { return localStorage.getItem('smartstore_widgets_collapsed') === '1'; } catch { return false; }
-  });
-  const toggleWidgets = () => {
-    setWidgetsCollapsed((prev) => {
-      const next = !prev;
-      try { localStorage.setItem('smartstore_widgets_collapsed', next ? '1' : '0'); } catch {}
-      return next;
-    });
-  };
+  const [summaryPanel, setSummaryPanel] = useState(null);
+  const toggleSummaryPanel = panel => setSummaryPanel(current => current === panel ? null : panel);
   // 네이버 상품 카탈로그 수동 동기화 — sync.js가 5분 내 감지해 전 상품·옵션 갱신 (MOVIS 검색용)
   const [catalogSyncing, setCatalogSyncing] = useState(false);
   const [catalogOpen, setCatalogOpen] = useState(false);
@@ -1595,7 +1587,7 @@ export default function SmartStoreOrders({
         </button>
       </div>
 
-      <div className="shrink-0 px-3 sm:px-4 py-2 border-b flex items-center gap-3" style={{ borderColor: 'var(--border)', background: 'var(--card)' }}>
+      <div className="store-order-nav shrink-0 px-3 sm:px-4 py-1.5 border-b flex items-center gap-2" style={{ borderColor: 'var(--border)', background: 'var(--card)' }}>
         <span className="text-sm font-semibold" style={{ color: 'var(--primary)' }}>주문 관리</span>
         <button onClick={() => setCatalogOpen(true)} className="min-h-11 px-4 rounded-xl border text-sm font-semibold flex items-center gap-2 hover:bg-[var(--accent)] transition-colors" style={{ borderColor: 'var(--border)' }}><Package size={17} />상품·품절 관리<ArrowRight size={16} /></button>
         <button onClick={() => setSalesOpen(true)} className="min-h-11 px-4 rounded-xl border text-sm font-semibold flex items-center gap-2 hover:bg-[var(--accent)] transition-colors" style={{ borderColor: 'var(--border)' }}>기간 매출<ArrowRight size={16} /></button>
@@ -1605,53 +1597,32 @@ export default function SmartStoreOrders({
       <div className="flex-1 min-h-0 overflow-y-auto pb-20 sm:pb-6" style={{ WebkitOverflowScrolling: 'touch' }}>
 
       {/* Sync 모니터링 위젯 */}
-      <div className="px-3 sm:px-4 pt-3">
-        <SyncMonitorWidget showToast={showToast} connected={serverConnected} />
-      </div>
-
-      {/* 상단 위젯 접기/펼치기 토글 */}
       <div className="px-3 sm:px-4 pt-2">
-        <button
-          onClick={toggleWidgets}
-          className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg border text-xs sm:text-sm font-semibold transition-colors hover:opacity-90"
-          style={{ background: 'var(--card)', borderColor: 'var(--border)' }}
-          title={widgetsCollapsed ? '요약 위젯 펼치기' : '요약 위젯 접기 (주문 목록 먼저 보기)'}
-        >
-          <span className="flex items-center gap-1.5 opacity-80">
-            📊 요약 위젯
-            {widgetsCollapsed && (
-              <span className="text-[10px] sm:text-xs font-normal opacity-60">
-                (전체 {stats.total} · 대기 {stageCounts.stages[0]}{stats.overdue > 0 ? ` · 초과 ${stats.overdue}` : ''})
-              </span>
-            )}
-          </span>
-          <span className="flex items-center gap-1 opacity-70">
-            {widgetsCollapsed ? '펼치기' : '접기'}
-            <span className="inline-block transition-transform" style={{ transform: widgetsCollapsed ? 'rotate(0deg)' : 'rotate(180deg)' }}>▾</span>
-          </span>
-        </button>
+        <SyncMonitorWidget compact showToast={showToast} connected={serverConnected} />
       </div>
 
-      {!widgetsCollapsed && (<>
-      {/* KPI 카드 — 클릭 시 해당 필터 적용 (위젯 필터 해제) */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-3 px-3 sm:px-4 pt-3 pb-2">
+      <div className="store-summary-scroll" role="region" aria-label="스마트스토어 주문 요약" tabIndex={0}>
+        <div className="store-summary-grid">
         <KpiCard label="조회 대상" value={stats.total}
           hint="현재 조회 범위의 모든 상태 보기 (배송완료·취소 포함)"
           onClick={() => { setWidgetFilter('none'); setStatusFilter('all'); setShowCompleted(true); }} />
-        <KpiCard label="오늘" value={stats.todayCount} accent="#4dffff"
+        <KpiCard label="오늘" value={stats.todayCount} accent="var(--primary)"
           hint="오늘 들어온 주문만 보기"
           onClick={() => { selectPeriod('today'); }} />
-        <KpiCard label="대기" value={stageCounts.stages[0]} accent="#ffaa00"
+        <KpiCard label="대기" value={stageCounts.stages[0]} accent="var(--warning)"
           hint="결제완료(발주확인 대기) 주문 보기"
           onClick={() => { setWidgetFilter('none'); setStatusFilter('s0'); }} />
         <KpiCard label="오늘 접수 금액" value={fmtPayment(stats.todayRevenue)} small
           hint="취소·미결제 포함 주문액 · 기간 매출에서 상품 결제금액 확인"
           onClick={() => { selectPeriod('today'); }} />
+        <SummaryPanelButton label="빠른 확인" open={summaryPanel === 'quick'} controls="store-summary-quick" onClick={() => toggleSummaryPanel('quick')} />
+        <SummaryPanelButton label="진행 단계" open={summaryPanel === 'stages'} controls="store-summary-stages" onClick={() => toggleSummaryPanel('stages')} />
+        </div>
       </div>
 
-      {/* 네이버 관리자 페이지 위젯 — 카운트 로직과 1:1 동일 필터 (Codex Major fix) */}
-      <div className="px-3 sm:px-4 pb-3">
-        <div className="rounded-xl border p-3 sm:p-3.5" style={{ background: 'var(--card)', borderColor: 'var(--border)' }}>
+      {summaryPanel === 'quick' && (
+      <div id="store-summary-quick" className="px-3 sm:px-4 pb-2">
+        <div className="rounded-xl border p-2.5" style={{ background: 'var(--card)', borderColor: 'var(--border)' }}>
           <div className="flex items-center justify-between mb-2 sm:mb-2.5">
             <div className="text-[11px] sm:text-xs font-bold uppercase tracking-wider opacity-70">네이버 관리자 — 빠른 확인 · 전체 기간 (클릭=필터, 다시 클릭=해제)</div>
             {widgetFilter !== 'none' && (
@@ -1662,7 +1633,7 @@ export default function SmartStoreOrders({
               </button>
             )}
           </div>
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 sm:gap-2.5">
+          <div className="store-summary-detail-grid">
             <NaverStatBox icon="⏰" label="발송기한 초과" value={stats.overdue} alert={stats.overdue > 0}
               hint="발송 기한이 지난 미발송 주문"
               active={widgetFilter === 'overdue'}
@@ -1690,9 +1661,9 @@ export default function SmartStoreOrders({
           </div>
         </div>
       </div>
-
-      {/* 진행 단계 실시간 현황 — 결제완료→발주확인→발송→배송중→배송완료 (클릭=그 단계만 필터) */}
-      <div className="px-3 sm:px-4 pb-3">
+      )}
+      {summaryPanel === 'stages' && (
+      <div id="store-summary-stages" className="px-3 sm:px-4 pb-2">
         <StageMonitorBar
           activityMode={activityMode}
           counts={stageCounts.stages}
@@ -1703,44 +1674,45 @@ export default function SmartStoreOrders({
           onSelectCancel={() => { setWidgetFilter('none'); setStatusFilter(f => f === 'cancel' ? 'all' : 'cancel'); }}
         />
       </div>
-      </>)}
+      )}
 
+      <div className="store-summary-alerts">
       {/* 🚨 취소·반품·교환 요청 — 위젯 접어도 항상 보이는 빨간 경고. 놓치면 안 되는 건이라 최상단. */}
       {claimWatch.count > 0 && (
-        <div className="px-3 sm:px-4 pt-1 pb-2">
+        <div>
           <button
             onClick={() => { setWidgetFilter('cancel'); setStatusFilter('all'); }}
-            className="w-full flex flex-wrap items-center break-keep gap-2 rounded-xl border-2 px-3 py-3 text-left font-black transition-all hover:brightness-105 animate-pulse"
+            className="store-summary-alert"
             style={{ background: 'rgba(255,77,109,0.14)', borderColor: '#ff4d6d', color: '#ff4d6d', boxShadow: '0 0 0 3px rgba(255,77,109,0.12)' }}>
             <span className="text-xl">🚨</span>
             <span className="text-base shrink-0">취소·반품·교환 요청 {claimWatch.count}건</span>
-            <span className="w-full sm:w-auto min-w-0 font-semibold text-sm opacity-90 order-last sm:order-none">— 구매자 요청 대기 중{claimWatch.names.length ? ` (${claimWatch.names.join(', ')}${claimWatch.count > claimWatch.names.length ? ' 외' : ''})` : ''}</span>
-            <span className="ml-auto shrink-0 text-xs font-bold px-2 py-1 rounded-lg" style={{ background: '#ff4d6d', color: '#fff' }}>클릭 = 확인하기</span>
+            <span className="store-summary-alert-description min-w-0 font-semibold opacity-90">— 구매자 요청 대기 중{claimWatch.names.length ? ` (${claimWatch.names.join(', ')}${claimWatch.count > claimWatch.names.length ? ' 외' : ''})` : ''}</span>
           </button>
         </div>
       )}
 
       {/* 🚚 발송 대기 리마인더 — 위젯 접어도 항상 보임. 발주확인만 하고 미발송(재고 대기 등) 기억용. */}
       {shipWatch.count > 0 && (
-        <div className="px-3 sm:px-4 pb-2">
+        <div>
           <button
             onClick={() => { setStatusFilter('all'); setWidgetFilter('needShip'); }}
-            className="w-full flex flex-wrap items-center break-keep gap-2 rounded-xl border px-3 py-2.5 text-left text-sm font-bold transition-all hover:brightness-105"
+            className="store-summary-alert"
             style={shipWatch.overdue > 0
               ? { background: 'rgba(255,77,109,0.10)', borderColor: '#ff4d6d', color: '#ff4d6d' }
               : { background: 'rgba(255,170,0,0.10)', borderColor: '#e6961b', color: '#e6961b' }}>
             <span className="text-base">🚚</span>
             <span className="shrink-0">발송 대기 {shipWatch.count}건</span>
-            <span className="w-full sm:w-auto min-w-0 font-normal opacity-80 order-last sm:order-none">— 날짜와 무관하게 미발송 주문 표시 (내부 등록 포함)</span>
+            <span className="store-summary-alert-description min-w-0 font-normal opacity-80">— 날짜와 무관하게 미발송 주문 표시 (내부 등록 포함)</span>
             {shipWatch.overdue > 0 && <span className="px-1.5 py-0.5 rounded-full text-[11px] font-black" style={{ background: '#ff4d6d', color: '#fff' }}>🔥 기한 초과 {shipWatch.overdue}건</span>}
             {shipWatch.oldestDays > 0 && <span className="shrink-0 text-[11px] font-semibold opacity-80">가장 오래된 {shipWatch.oldestDays}일째</span>}
-            <span className="ml-auto shrink-0 text-[11px] font-semibold opacity-70">클릭 = 모아보기</span>
           </button>
         </div>
       )}
 
+      </div>
+
       {/* 날짜 조회 (네이버 관리자 페이지 스타일) */}
-      <div className="flex flex-wrap items-center gap-2 px-3 sm:px-4 pb-2">
+      <div className="store-order-toolbar flex flex-wrap items-center gap-2 px-3 sm:px-4 pb-2" role="group" aria-label="조회기간">
         <span className="text-sm opacity-70 font-mono uppercase">조회기간</span>
         <div className="flex flex-wrap rounded-lg border overflow-hidden" style={{ borderColor: 'var(--border)' }}>
           {[
@@ -1815,7 +1787,7 @@ export default function SmartStoreOrders({
       </div>
 
       {/* 필터 */}
-      <div className="flex flex-wrap gap-2 px-3 sm:px-4 pb-2">
+      <div className="store-order-toolbar flex flex-wrap gap-2 px-3 sm:px-4 pb-2" role="group" aria-label="주문 필터 및 보기 방식">
         <select value={providerFilter} onChange={(e) => { setWidgetFilter('none'); setProviderFilter(e.target.value); }}
           className="text-sm px-2.5 py-1.5 rounded border" style={{ background: 'var(--card)', borderColor: 'var(--border)', color: 'var(--foreground)' }}>
           <option value="all">전체 마켓</option>
@@ -1870,7 +1842,7 @@ export default function SmartStoreOrders({
         </div>
       )}
       {!loading && filtered.length > 0 && (
-        <div className="mx-3 sm:mx-4 mb-2 flex flex-wrap items-center gap-x-4 gap-y-1 px-3 py-2 rounded-lg text-sm"
+        <div className="store-order-toolbar mx-3 sm:mx-4 mb-2 flex flex-wrap items-center gap-x-4 gap-y-1 px-3 py-1 rounded-lg text-sm"
           style={{ background: 'var(--card)', border: '1px solid var(--border)' }}>
           <span>조회 <b>{filteredSummary.count}</b>건</span>
           <span>합계 <b style={{ color: 'var(--primary)' }}>{fmtPayment(filteredSummary.sum)}</b></span>
@@ -3866,48 +3838,30 @@ function NaverOrderMeta({ order, items }) {
   );
 }
 
-function KpiCard({ label, value, accent, small, onClick, hint }) {
-  const Tag = onClick ? 'button' : 'div';
+function SummaryPanelButton({ label, open, controls, onClick }) {
   return (
-    <Tag
-      onClick={onClick}
-      title={hint || label}
-      className={`p-3 sm:p-3.5 rounded-xl border w-full text-left transition-all ${onClick ? 'hover:shadow-md hover:-translate-y-0.5 active:scale-[0.98] cursor-pointer' : ''}`}
-      style={{ background: 'var(--card)', borderColor: 'var(--border)' }}
-    >
-      <div className="text-[11px] sm:text-xs opacity-70 uppercase tracking-wider font-semibold">{label}</div>
-      <div className={`font-extrabold ${small ? 'text-base sm:text-lg' : 'text-2xl sm:text-3xl'} mt-1 leading-tight`} style={{ color: accent || 'var(--foreground)' }}>{value}</div>
-    </Tag>
+    <button type="button" className="store-summary-tile store-summary-toggle" aria-expanded={open}
+      aria-controls={open ? controls : undefined} onClick={onClick}>
+      <span>{label}</span><ChevronDown size={15} aria-hidden="true" />
+    </button>
+  );
+}
+
+function KpiCard({ label, value, accent, small, onClick, hint }) {
+  return (
+    <button type="button" onClick={onClick} title={hint} className="store-summary-tile"
+      style={{ '--store-tile-accent': accent }}>
+      <span>{label}</span><strong className={small ? 'store-summary-money' : undefined}>{value}</strong>
+    </button>
   );
 }
 
 function NaverStatBox({ icon, label, value, accent, alert, onClick, hint, active }) {
-  const isActive = value > 0;
-  const Tag = onClick ? 'button' : 'div';
-  const accentRing = accent || (alert ? '#ff4d6d' : 'var(--primary)');
   return (
-    <Tag
-      onClick={onClick}
-      title={hint || label}
-      className={`p-2.5 sm:p-3 rounded-xl flex flex-col items-center text-center w-full transition-all ${onClick ? 'hover:shadow-md hover:-translate-y-0.5 active:scale-[0.98] cursor-pointer' : ''}`}
-      style={{
-        background: active
-          ? `color-mix(in srgb, ${accentRing} 12%, var(--background))`
-          : (alert && isActive ? 'rgba(255,77,109,0.08)' : 'var(--background)'),
-        border: active
-          ? `2px solid ${accentRing}`
-          : (alert && isActive ? '1px solid rgba(255,77,109,0.35)' : '1px solid var(--border)'),
-        boxShadow: active ? `0 0 0 4px color-mix(in srgb, ${accentRing} 18%, transparent)` : undefined,
-        minHeight: 92,
-      }}
-    >
-      {/* 아이콘+라벨은 상단 고정, 숫자는 mt-auto로 칸 하단에 정렬 → 라벨 줄수가 달라도 6칸 숫자가 한 줄로 맞음 */}
-      <div className="text-xl sm:text-2xl leading-none mb-1">{icon}</div>
-      <div className="text-[11px] sm:text-xs opacity-80 leading-tight font-medium min-h-[2.2em] flex items-center justify-center">{label}</div>
-      <div className="text-xl sm:text-2xl font-extrabold mt-auto pt-1 leading-none"
-        style={{ color: isActive ? (accent || (alert ? '#ff4d6d' : 'var(--foreground)')) : 'var(--foreground)', opacity: isActive ? 1 : 0.4 }}>
-        {value}
-      </div>
-    </Tag>
+    <button type="button" onClick={onClick} title={hint} aria-pressed={active}
+      className="store-summary-tile store-summary-detail-tile"
+      style={{ '--store-tile-accent': alert ? 'var(--destructive)' : accent }}>
+      <span><span aria-hidden="true">{icon} </span>{label}</span><strong>{value}</strong>
+    </button>
   );
 }

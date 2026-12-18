@@ -8,7 +8,7 @@ import { supabase, supabaseClient } from '@/lib/supabase';
 const REFRESH_INTERVAL_MS = 60_000;
 const LIVE_WINDOW_MS = 6 * 60 * 1000; // 6분 안에 sync 있으면 LIVE (5분 cron + 1분 여유)
 
-export default function SyncMonitorWidget({ showToast, connected = true }) {
+export default function SyncMonitorWidget({ showToast, connected = true, compact = false }) {
   const detailsId = useId();
   const [stats, setStats] = useState(null);
   const [summary, setSummary] = useState(null);
@@ -96,11 +96,11 @@ export default function SyncMonitorWidget({ showToast, connected = true }) {
   const StatusIcon = statusInfo.icon;
 
   return (
-    <div className="rounded-lg border p-3 mb-3"
+    <div className={compact ? "rounded-lg border px-2.5 py-1" : "rounded-lg border p-3 mb-3"}
       style={{ background: 'var(--card)', borderColor: 'var(--border)' }}>
 
       {/* === 상단 라인: LIVE/STALE + 마지막 sync + 24h 성공률 + 수동버튼 === */}
-      <div className="flex flex-wrap items-center gap-3">
+      <div className={compact ? "flex flex-wrap items-center gap-x-2 gap-y-1" : "flex flex-wrap items-center gap-3"}>
         <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold"
           style={{ background: statusInfo.bg, color: statusInfo.color }}>
           <StatusIcon className="w-3.5 h-3.5" />
