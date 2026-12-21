@@ -1,3 +1,4 @@
+import { prepareCustomerReorder } from '@/lib/customerReorder';
 import { useState, useEffect, useMemo, useCallback, useRef, lazy, Suspense } from 'react';
 import AppLayout from '@/components/layout/AppLayout';
 import Toast from '@/components/ui/Toast';
@@ -1170,6 +1171,20 @@ export default function App() {
   // 절차 간소화: AI 인식 → 담기 → 메인 안 거치고 곧바로 주문서(OrderPage) 자동 오픈
   const [autoOpenOrderConfirmNonce, setAutoOpenOrderConfirmNonce] = useState(0);
 
+  const reorderCustomerItem = (order, item, customer) => {
+    const result = prepareCustomerReorder(order, item, products === priceData ? [] : products, customer);
+    if (result.error) return result.error;
+    if (cart.length && !window.confirm('현재 장바구니에 담긴 상품이 있습니다. 비우고 이 상품으로 새 주문서를 열까요?')) {
+      return null;
+    }
+    setCartWithHistory([result.item]);
+    setPriceType(result.priceType);
+    setLoadedCustomer(result.customer);
+    setCurrentPage('pos');
+    setAutoOpenOrderConfirmNonce(value => value + 1);
+    return null;
+  };
+
   const reviewEmergencyOrder = (draft) => {
     if (connectionRecovery.current.active || !navigator.onLine) return '데이터가 다시 연결되면 불러올 수 있습니다.';
     if (cart.length) return '현재 장바구니를 비운 뒤 불러올 수 있습니다.';
@@ -1430,6 +1445,7 @@ export default function App() {
             onBack={() => setCurrentPage('pos')}
             onAddCustomer={handleAddCustomer}
             onSaveOrderReturn={handleSaveOrderReturn}
+            onReorderItem={reorderCustomerItem}
             onRefreshOrders={refreshOrders}
             onUpdateOrder={handleUpdateOrder}
             onGoToInvoices={goToInvoices}

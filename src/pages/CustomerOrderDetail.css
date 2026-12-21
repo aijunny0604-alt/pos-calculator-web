@@ -1,0 +1,70 @@
+
+.customer-order-dialog .customer-order-header {
+  padding: 16px 22px;
+  background: linear-gradient(120deg, color-mix(in srgb, var(--primary) 5%, var(--card)), var(--card) 62%);
+}
+.customer-order-dialog .customer-order-heading h2 { font-size: 1.2rem; }
+.customer-order-dialog .customer-order-reference { font-size: 0.6875rem; margin-top: 2px; }
+.customer-order-dialog .customer-order-tools button { width: 44px; height: 44px; }
+.customer-order-dialog .customer-order-body { padding: 16px 22px; }
+.customer-order-dialog .customer-order-summary {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 16px;
+  padding: 15px 18px;
+  margin-bottom: 18px;
+  background: linear-gradient(145deg, color-mix(in srgb, var(--primary) 8%, var(--card)), var(--card));
+}
+.customer-order-dialog .customer-order-total > strong { font-size: clamp(1.5rem, 4vw, 2rem); overflow-wrap: anywhere; }
+.customer-order-dialog .customer-order-tax { gap: 6px; padding-left: 16px; }
+.customer-order-products { margin-bottom: 16px; }
+.customer-order-products-heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 4px 12px; margin-bottom: 8px; }
+.customer-order-products-heading h3 { display: flex; align-items: center; gap: 7px; font-weight: 700; font-size: 0.875rem; }
+.customer-order-products-heading h3 svg { color: var(--primary); }
+.customer-order-products-heading h3 span,
+.customer-order-products-heading p { color: var(--muted-foreground); font-size: 0.75rem; }
+.customer-order-items { border: 1px solid var(--border); border-radius: 13px; overflow: hidden; }
+.customer-order-dialog .customer-order-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 6px 16px;
+  padding: 12px 14px;
+  background: var(--card);
+}
+.customer-order-item + .customer-order-item { border-top: 1px solid var(--border); }
+.customer-order-product-name { font-size: 0.9375rem; font-weight: 700; line-height: 1.4; overflow-wrap: anywhere; }
+.customer-order-dialog .customer-order-unit { margin-top: 4px; }
+.customer-order-dialog .customer-order-unit strong { font-size: 0.8125rem; }
+.customer-order-item-amount { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.customer-order-item-amount strong { font-size: 1rem; }
+.customer-order-reorder, .customer-order-footer-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 11px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  font-size: 0.8125rem;
+  font-weight: 650;
+  white-space: nowrap;
+}
+.customer-order-reorder { background: color-mix(in srgb, var(--primary) 7%, var(--card)); color: var(--primary); }
+.customer-order-reorder:hover, .customer-order-footer-action:hover { background: var(--accent); }
+.customer-order-reorder:focus-visible, .customer-order-footer-action:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+.customer-order-reorder-error { grid-column: 1 / -1; font-size: 0.75rem; color: var(--destructive); }
+.customer-order-footer { display: flex; justify-content: flex-end; gap: 8px; flex-shrink: 0; padding: 9px 22px; border-top: 1px solid var(--border); background: var(--card); }
+.customer-order-return-action { color: color-mix(in srgb, var(--warning) 74%, var(--foreground)); }
+@media (max-width: 600px) {
+  .customer-order-dialog .customer-order-header,
+  .customer-order-dialog .customer-order-body { padding: 12px; }
+  .customer-order-dialog .customer-order-summary { padding: 10px; gap: 8px; margin-bottom: 13px; }
+  .customer-order-dialog .customer-order-tax { padding: 0 0 0 8px; border-top: 0; border-left: 1px solid var(--border); font-size: 0.6875rem; }
+  .customer-order-dialog .customer-order-tax div { gap: 4px; flex-wrap: wrap; }
+  .customer-order-dialog .customer-order-item { grid-template-columns: minmax(0, 1fr) auto; gap: 6px 8px; padding: 9px 10px; }
+  .customer-order-item > div:first-child { grid-column: 1 / -1; }
+  .customer-order-dialog .customer-order-item > .customer-order-item-amount { text-align: start; margin: 0; padding: 0; border: 0; }
+  .customer-order-reorder { grid-column: 2; }
+  .customer-order-footer { padding: 8px 12px; }
+}

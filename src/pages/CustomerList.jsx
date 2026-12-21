@@ -1,3 +1,4 @@
+import './CustomerOrderDetail.css';
 import OrderReturnDialog from '@/components/OrderReturnDialog';
 import OrderReturnHistory from '@/components/OrderReturnHistory';
 import { itemDiscountText, orderDiscountText, getItemDiscountSummary, getOrderDiscountSummary } from '@/lib/discount';
@@ -6,7 +7,7 @@ import MotionBackdrop from '@/components/ui/MotionBackdrop';
 import { useState, useEffect, useMemo, lazy, Suspense } from 'react';
 import {
   ArrowLeft, Menu, Building, Search, Phone, MapPin, ChevronDown, ChevronRight,
-  Receipt, Copy, RotateCcw, X, Plus, Maximize2, Minimize2, FileText, Upload, Trash2
+  Receipt, Copy, RotateCcw, X, Plus, Maximize2, Minimize2, FileText, Upload, Trash2, ShoppingCart, Package
 } from 'lucide-react';
 import StatusBadge from '@/components/ui/StatusBadge';
 import EmptyState from '@/components/ui/EmptyState';
@@ -38,6 +39,7 @@ export default function CustomerList({
   onUpdateOrder,
   onGoToInvoices,
   onCustomerUpdated,
+  onReorderItem,
   showToast
 }) {
   const [viewMode, setViewMode] = useState('list'); // 'list' | 'payments' | 'certs'
@@ -51,6 +53,7 @@ export default function CustomerList({
   const [certViewer, setCertViewer] = useState(null);         // 사업자등록증 이미지 확대 보기 URL
   const [isHeaderCollapsed, setIsHeaderCollapsed] = useState(() => window.innerWidth < 768);
   const [detailOrder, setDetailOrder] = useState(null);
+  const [reorderFeedback, setReorderFeedback] = useState(null);
   const detailDiscount = detailOrder ? getOrderDiscountSummary(detailOrder) : null;
   const [blacklistFilter, setBlacklistFilter] = useState('all');
   const [outstandingFilter, setOutstandingFilter] = useState(false); // 미수 있는 업체만
@@ -757,7 +760,7 @@ export default function CustomerList({
                     return (
                     <div
                       key={order.orderNumber}
-                      onClick={() => setDetailOrder(order)}
+                      onClick={() => { setReorderFeedback(null); setDetailOrder(order); }}
                       className="card-interactive bg-[var(--card)] rounded-xl border cursor-pointer relative overflow-hidden"
                       style={
                         order.totalReturned > 0
@@ -1012,7 +1015,7 @@ export default function CustomerList({
           <div
             role="dialog" aria-modal="true" aria-labelledby="customer-order-title"
             className="move-dialog customer-order-dialog bg-[var(--card)] w-full border border-[var(--border)] shadow-2xl overflow-hidden flex flex-col animate-modal-up modal-fs-transition"
-            style={{ height: isDetailFullscreen ? '100dvh' : 'auto', maxWidth: isDetailFullscreen ? '100vw' : '56rem', maxHeight: isDetailFullscreen ? '100dvh' : '92dvh', borderRadius: isDetailFullscreen ? '0' : '0.75rem', boxShadow: isDetailFullscreen ? '0 0 0 1px var(--border)' : '0 25px 50px -12px rgba(0,0,0,0.25)' }}
+            style={{ height: isDetailFullscreen ? '100dvh' : 'auto', maxWidth: isDetailFullscreen ? '100vw' : '60rem', maxHeight: isDetailFullscreen ? '100dvh' : '92dvh', borderRadius: isDetailFullscreen ? '0' : '0.75rem', boxShadow: isDetailFullscreen ? '0 0 0 1px var(--border)' : '0 25px 50px -12px rgba(0,0,0,0.25)' }}
             onClick={(e) => e.stopPropagation()}
           >
             <header className="customer-order-header">
@@ -1021,6 +1024,7 @@ export default function CustomerList({
                 <div className="min-w-0">
                   <h2 id="customer-order-title">주문 상세</h2>
                   <p>{selectedCustomer?.name || detailOrder.customerName} · {formatDate(detailOrder.createdAt)}</p>
+                  {detailOrder.orderNumber && <p className="customer-order-reference">{detailOrder.orderNumber}</p>}
                 </div>
               </div>
               <div className="customer-order-tools">
@@ -1048,9 +1052,13 @@ export default function CustomerList({
               </section>
 
               {/* Items */}
-              <div className="mb-5">
-                <p className="text-[var(--foreground)] text-sm mb-3 font-semibold">상품 목록 ({(detailOrder.items || []).length}종)</p>
-                <div className="bg-[var(--background)] rounded-xl border border-[var(--border)] divide-y divide-[var(--border)]">
+              <section className="customer-order-products" aria-labelledby="customer-order-products-title">
+                <div className="customer-order-products-heading">
+                  <h3 id="customer-order-products-title"><Package size={16} aria-hidden="true" /> 상품 목록 <span>{(detailOrder.items || []).length}종</span></h3>
+                  {onReorderItem && <p>재주문은 기존 수량과 현재 단가로 주문서를 엽니다.</p>}
+                </div>
+                <div className="customer-order-items">
+                  {!detailOrder.items?.length && <p className="p-4 text-sm text-[var(--muted-foreground)]">저장된 상품이 없습니다.</p>}
                   {(detailOrder.items || []).map((item, idx) => {
                     const discount = getItemDiscountSummary(item, detailOrder.priceType);
                     const unit = Number(item.price ?? item.wholesale ?? item.retail ?? 0);
@@ -1066,9 +1074,9 @@ export default function CustomerList({
                         className="customer-order-item"
                         style={returnedQty > 0 ? { background: 'color-mix(in srgb, var(--warning) 12%, transparent)' } : undefined}
                       >
-                        <div className="flex-1 min-w-0">
-                          <div className="flex items-center gap-2">
-                            <p className="text-base font-semibold break-words leading-snug">{item.name}</p>
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <p className="customer-order-product-name">{item.name}</p>
                             {discount.hasDiscount && <span className="order-discount-chip">할인</span>}
                             {returnedQty > 0 && (
                               <span
@@ -1090,17 +1098,27 @@ export default function CustomerList({
                           {item.price == null && item.wholesale == null && item.retail == null && <p className="text-xs text-red-500">단가 기록 없음</p>}
                         </div>
                         <p
-                          className={`font-bold text-lg sm:text-xl text-right tabular-nums flex-shrink-0 ${returnedQty > 0 ? 'line-through' : ''}`}
+                          className="customer-order-item-amount"
                           style={{ color: returnedQty > 0 ? 'var(--warning)' : 'var(--success)' }}
                         >
-                          {formatPrice(unit * item.quantity)}원
-                          <span className="block text-xs font-normal leading-tight" style={{ color: 'var(--muted-foreground)' }}>공급 {formatPrice(calcExVat(unit * item.quantity))}</span>
+                          <strong className={returnedQty > 0 ? 'line-through' : undefined}>{formatPrice(unit * item.quantity)}원</strong>
+                          <span className="block text-xs font-normal leading-tight" style={{ color: 'var(--muted-foreground)' }}>공급 {formatPrice(calcExVat(unit * item.quantity))}원</span>
                         </p>
+                        {onReorderItem && (
+                          <button type="button" className="customer-order-reorder" aria-label={`${item.name} 재주문`}
+                            onClick={() => {
+                              const error = onReorderItem(detailOrder, item, selectedCustomer);
+                              setReorderFeedback(error ? { index: idx, message: error } : null);
+                            }}>
+                            <ShoppingCart size={16} aria-hidden="true" /> 재주문
+                          </button>
+                        )}
+                        {reorderFeedback?.index === idx && <p className="customer-order-reorder-error" role="alert">{reorderFeedback.message}</p>}
                       </div>
                     );
                   })}
                 </div>
-              </div>
+              </section>
 
                <OrderReturnHistory order={detailOrder} orders={orders}
                  onEdit={onSaveOrderReturn ? entry => setReturnDialog({ entry }) : undefined} />
@@ -1126,8 +1144,7 @@ export default function CustomerList({
             </div>
 
             {/* Modal footer buttons */}
-            <div className="p-4 border-t border-[var(--border)] flex-shrink-0">
-                <div className="flex gap-2">
+            <div className="customer-order-footer">
                   <button
                     onClick={() => {
                       const lines = [
@@ -1149,10 +1166,7 @@ export default function CustomerList({
                       navigator.clipboard.writeText(lines.join('\n'));
                       if (showToast) showToast('복사되었습니다');
                     }}
-                    className="flex-1 py-2.5 text-white rounded-lg font-medium transition-colors text-sm flex items-center justify-center gap-2"
-                    style={{ background: 'var(--success)' }}
-                    onMouseEnter={(e) => { e.currentTarget.style.opacity = '0.9'; }}
-                    onMouseLeave={(e) => { e.currentTarget.style.opacity = '1'; }}
+                    className="customer-order-footer-action"
                   >
                     <Copy className="w-4 h-4" />
                     주문 복사
@@ -1160,16 +1174,12 @@ export default function CustomerList({
                   {onSaveOrderReturn && (
                     <button
                       onClick={() => setReturnDialog({})}
-                      className="flex-1 py-2.5 text-white rounded-lg font-medium transition-colors text-sm flex items-center justify-center gap-2"
-                      style={{ background: 'var(--warning)' }}
-                      onMouseEnter={(e) => { e.currentTarget.style.opacity = '0.9'; }}
-                      onMouseLeave={(e) => { e.currentTarget.style.opacity = '1'; }}
+                      className="customer-order-footer-action customer-order-return-action"
                     >
                       <RotateCcw className="w-4 h-4" />
                       반품 처리
                     </button>
                   )}
-                </div>
             </div>
           </div>
         </MotionBackdrop>
