@@ -1273,9 +1273,9 @@ export default function OrderHistory({
                       </span>
                     </div>
                   )}
-                  {/* Product info */}
-                  <div
-                    className="relative rounded-lg p-2 mb-3"
+                  {/* 반품 카드에는 아래 반품 품목 영역에서 상품명을 표시한다. */}
+                  {(!isReturned || isPaid || (isBlacklist && blacklistInfo?.reason)) && <div
+                    className={`relative rounded-lg p-2 mb-3 ${isReturned && isPaid ? 'min-h-11' : '' }`}
                     style={{ background: 'var(--muted)' }}
                   >
                     {/* 🟢 결제완료 도장 — 우측 여백에 찍히듯 오버레이 (사장님 요청 2026-08-13) */}
@@ -1302,6 +1302,7 @@ export default function OrderHistory({
                         </span>
                       );
                     })()}
+                    {!isReturned && <>
                     <div className={`text-xs mb-1 ${isPaid ? 'pr-[128px] sm:pr-[188px]' : ''}`} style={{ color: 'var(--foreground)' }}>
                       {order.items.slice(0, 3).map((item, i) => (
                         <span key={i}>
@@ -1316,6 +1317,7 @@ export default function OrderHistory({
                       <span>{order.items.length}종 / {order.items.reduce((sum, item) => sum + item.quantity, 0)}개</span>
 
                     </div>
+                    </>}
                     {/* 블랙리스트 사유만 표시 (고객명은 상단으로 이동) */}
                     {isBlacklist && blacklistInfo?.reason && (
                       <div
@@ -1328,7 +1330,7 @@ export default function OrderHistory({
                         ⚠️ {blacklistInfo.reason}
                       </div>
                     )}
-                  </div>
+                  </div>}
 
                   {/* Return badge + 이력 (returnedAt 기준) */}
                   {isReturned && (() => {
@@ -1337,7 +1339,7 @@ export default function OrderHistory({
                     const returnedInFilter = isReturnedInFilter(order);
                     return (
                       <div
-                        className="text-xs px-2 py-1 rounded mb-2"
+                        className="text-xs px-3 py-2 rounded-lg mb-2"
                         style={{
                           background: returnedInFilter
                             ? 'color-mix(in srgb, var(--warning) 25%, transparent)'
@@ -1366,25 +1368,25 @@ export default function OrderHistory({
                         </p>}
                         {/* 반품 이력 (각 항목 returnedAt + 상품 + 금액) */}
                         {returnList.length > 0 && (
-                          <ul className="mt-1 ml-4 space-y-0.5 text-[10px] font-normal opacity-90">
+                          <ul aria-label="반품 품목" className="mt-1.5 space-y-1">
                             {returnList.map((r, i) => {
                               const rDate = r?.returnedAt ? toDateKST(r.returnedAt) : '';
                               const inFilter = filterTargetDates ? filterTargetDates.includes(rDate) : false;
                               const amt = Number(r?.total || (r?.price || 0) * (r?.quantity || 0) || 0);
                               return (
-                                <li key={`${r?.returnId || 'return'}-${i}`} className="flex items-start gap-1.5">
-                                  <span className={inFilter ? 'font-bold' : ''}>
-                                    {rDate || '?'}
+                                <li key={`${r?.returnId || 'return'}-${i}`} className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 border-t border-current/15 pt-1.5">
+                                  <span className="min-w-0 flex-1 basis-36 break-words font-semibold text-[var(--foreground)]">
+                                    {r?.itemName || r?.name || '반품 상품명 미등록'}
                                   </span>
-                                  <span className="flex-1 break-words leading-snug">
-                                    {r?.itemName || '품목'} ×{r?.quantity || 1}
-                                  </span>
+                                  <span className="shrink-0 tabular-nums">{r?.quantity ?? r?.returnQuantity ?? 1}개</span>
                                   <span className="whitespace-nowrap tabular-nums">-{formatPrice(amt)}원</span>
+                                  {rDate && <span className={`basis-full text-[10px] ${inFilter ? 'font-semibold' : 'opacity-80'}`}>{rDate}</span>}
                                 </li>
                               );
                             })}
                           </ul>
                         )}
+                        {!returnList.length && <p className="mt-1 text-xs">반품 품목 기록 없음</p>}
                       </div>
                     );
                   })()}
