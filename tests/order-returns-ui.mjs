@@ -28,6 +28,8 @@ try {
     assert.ok(await editTrigger.evaluate(button => document.activeElement === button));
     await editTrigger.click();
     assert.equal(await dialog.getByLabel('처리 유형').inputValue(), 'return');
+    await dialog.getByLabel('처리 유형').selectOption('exchange');
+    await dialog.getByRole('button', { name: /이미 등록한 주문 연결/ }).click();
     await dialog.getByRole('button', { name: '교체 주문 선택' }).click();
     const list = dialog.getByRole('region', { name: '날짜별 교체 주문' });
     await list.getByRole('heading', { name: /2025년 9월 18일/ }).waitFor();
@@ -103,6 +105,8 @@ try {
       await picker.getByRole('button', { name: /277,200원/ }).click();
     }
     const dialog = page.getByRole('dialog', { name: '반품 기록 수정' });
+    await dialog.getByLabel('처리 유형').selectOption('exchange');
+    await dialog.getByRole('button', { name: /이미 등록한 주문 연결/ }).click();
     await dialog.getByRole('button', { name: '교체 주문 선택' }).click();
     await dialog.getByRole('button', { name: /DEMO-EXCHANGE/ }).click();
     await dialog.getByLabel(/^반품 사유/).selectOption('주문 착오');
@@ -127,7 +131,8 @@ try {
     const { page, errors, returnButton } = await openFixture(config, 'full');
     await returnButton.click();
     const dialog = page.getByRole('dialog', { name: '반품 기록 수정' });
-    await dialog.getByRole('button', { name: '오늘 교체 주문 만들기' }).click();
+    await dialog.getByLabel('처리 유형').selectOption('exchange');
+    await dialog.getByRole('button', { name: /오늘 교체 주문 만들기/ }).click();
     await dialog.getByLabel('교체 상품 검색').fill('SDQ94');
     await dialog.getByRole('button', { name: /출고 교체용 SDQ 94/ }).click();
     const quantity = dialog.getByRole('spinbutton', { name: '출고 교체용 SDQ 94 교체 수량' });
@@ -149,7 +154,11 @@ try {
     assert.equal(await page.getByLabel('반품 금액 저장값').textContent(), '369600');
     if (config.screen === 'history') {
       await page.getByRole('button', { name: '샘플 주문 이력' }).click();
-      const card = page.locator('.order-history-card[data-exchange=true]').filter({ hasText: 'DEMO-NEW-EXCHANGE' });
+      await page.getByRole('button', { name: '전체', exact: true }).first().click();
+      const group = page.getByRole('region', { name: '반품·교체로 연결된 주문' });
+      await group.getByText('원주문', { exact: true }).waitFor();
+      assert.equal(await group.locator('.order-history-card').count(), 2);
+      const card = group.locator('.order-history-card[data-exchange=true]').filter({ hasText: 'DEMO-NEW-EXCHANGE' });
       await card.getByText('반품 교체', { exact: true }).waitFor();
       await card.getByText('원주문 DEMO-ORIGINAL', { exact: true }).waitFor();
       assert.ok(await card.evaluate(element => element.style.background.includes('--purple')));

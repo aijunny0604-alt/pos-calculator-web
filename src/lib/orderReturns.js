@@ -69,6 +69,43 @@ export function exchangeOrderOrigins(orders) {
   return origins;
 }
 
+export function groupExchangeOrders(visibleOrders, origins) {
+  const key = order => String(order.orderNumber || order.id);
+  const byId = new Map(visibleOrders.map(order => [key(order), order]));
+  const children = new Map();
+  for (const order of visibleOrders) {
+    const parent = String(origins.get(order.orderNumber || order.id) ?? '');
+    if (!parent || parent === key(order) || !byId.has(parent)) continue;
+    if (!children.has(parent)) children.set(parent, []);
+    children.get(parent).push(order);
+  }
+
+  const visited = new Set();
+  const groups = [];
+  for (const order of visibleOrders) {
+    if (visited.has(key(order))) continue;
+    let root = order;
+    const ancestors = new Set([key(root)]);
+    while (true) {
+      const parent = byId.get(String(origins.get(root.orderNumber || root.id) ?? ''));
+      if (!parent || ancestors.has(key(parent))) break;
+      root = parent;
+      ancestors.add(key(root));
+    }
+    const group = [];
+    const queue = [root];
+    for (const current of queue) {
+      const id = key(current);
+      if (visited.has(id)) continue;
+      visited.add(id);
+      group.push(current);
+      queue.push(...(children.get(id) || []));
+    }
+    if (group.length) groups.push(group);
+  }
+  return groups;
+}
+
 export function exchangeProductQuote(product, quantity, priceType) {
   const basePrice = Number(priceType === 'retail' ? product.retail || product.wholesale : product.wholesale);
   const { discountedPrice, appliedTier, discountAmount } = calculateDiscount(product, quantity, basePrice, priceType);

@@ -148,3 +148,19 @@ button.order-summary-card:focus-visible {
 @media (pointer: coarse) {
   .order-history-actions > button { min-height: 2.75rem; }
 }
+
+.order-exchange-group {
+  min-width:0; padding:8px; border:1px solid color-mix(in srgb, var(--purple) 36%, var(--border));
+  border-radius:14px; background:color-mix(in srgb, var(--purple) 4%, var(--card));
+}
+.order-exchange-group h3, .order-exchange-role {
+  display:flex; align-items:center; gap:6px; margin:0 0 7px; padding:2px 5px;
+  color:color-mix(in srgb, var(--purple) 70%, var(--foreground)); font-size:0.75rem; font-weight:750;
+}
+.order-exchange-group h3 span { color:var(--muted-foreground); font-weight:600; }
+.order-exchange-group-cards { display:grid; align-items:start; grid-template-columns:minmax(0,1fr); gap:8px; }
+.order-exchange-role { padding:0; margin-bottom:4px; }
+@media(min-width: 768px) {
+  .order-exchange-group { grid-column:span 2; }
+  .order-exchange-group-cards { grid-template-columns:repeat(2,minmax(0,1fr)); }
+}

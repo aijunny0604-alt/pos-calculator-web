@@ -1,5 +1,6 @@
+import './OrderReturnFlow.css';
 import { useId } from 'react';
-import { ArrowRightLeft, CalendarDays, Package, PencilLine, RotateCcw } from 'lucide-react';
+import { ArrowRight, ArrowRightLeft, CalendarDays, Package, PencilLine, RotateCcw } from 'lucide-react';
 import { formatPrice } from '@/lib/utils';
 
 const dateFormat = new Intl.DateTimeFormat('ko-KR', {
@@ -47,6 +48,9 @@ export default function OrderReturnHistory({ order, orders = [], onEdit, onCance
         const exchange = details?.kind === 'exchange';
         const linkedOrder = exchange && orders.find(candidate => (candidate.orderNumber || candidate.id) === details.exchangeOrderNumber);
         const replacementItems = linkedOrder?.items ?? [];
+        const linkedTotal = linkedOrder?.totalAmount ?? linkedOrder?.total;
+        const linkedNet = linkedTotal != null ? Number(linkedTotal) - (Number(linkedOrder.totalReturned ?? linkedOrder.total_returned) || 0) : NaN;
+        const difference = Number.isFinite(linkedNet) ? linkedNet - amount : null;
         const replacementSummary = replacementItems.map(item => `${item.name} ×${quantityOf(item)}`).join(', ').slice(0, 300);
         const replacementNote = details?.replacement !== replacementSummary ? details?.replacement : '';
         const editable = /^RET-[A-Za-z0-9-]{1,96}$/.test(entry.returnId);
@@ -63,7 +67,7 @@ export default function OrderReturnHistory({ order, orders = [], onEdit, onCance
             </div>
             <strong className="text-base tabular-nums text-[var(--warning)]">{signedPrice(amount)}</strong>
           </div>
-          <div className={`grid gap-2 px-3 pb-3 sm:px-4 ${exchange ? 'md:grid-cols-2' : ''}`}>
+          <div className={`grid gap-2 px-3 pb-3 sm:px-4 ${exchange ? 'return-history-pair' : ''}`}>
             <div className="min-w-0 rounded-lg bg-[var(--muted)] p-3">
               <p className="mb-1.5 flex items-center gap-1.5 text-sm font-semibold"><Package size={15} /> 반품 품목</p>
               <ul className="divide-y divide-[var(--border)]">
@@ -74,6 +78,7 @@ export default function OrderReturnHistory({ order, orders = [], onEdit, onCance
                 </li>)}
               </ul>
             </div>
+            {exchange && <span className="return-history-arrow" aria-hidden="true"><ArrowRight size={16} /></span>}
             {exchange && <div className="min-w-0 rounded-lg p-3" style={{ background: 'color-mix(in srgb, var(--purple) 8%, var(--card))' }}>
               <p className="mb-1.5 flex items-center gap-1.5 text-sm font-semibold text-[var(--purple)]"><ArrowRightLeft size={15} /> 교체 품목</p>
               {details.exchangeOrderNumber && <p className="break-all text-xs text-[var(--muted-foreground)]">교체 주문 {details.exchangeOrderNumber}</p>}
@@ -90,6 +95,10 @@ export default function OrderReturnHistory({ order, orders = [], onEdit, onCance
               {!details.exchangeOrderNumber && !details.replacement && <p className="text-sm text-[var(--muted-foreground)]">교체 품목 미등록</p>}
             </div>}
           </div>
+          {difference !== null && <div className="return-history-totals">
+            <span>교체 주문 {formatPrice(linkedNet)}원</span>
+            <strong>차액 {difference > 0 ? '+' : ''}{formatPrice(difference)}원</strong>
+          </div>}
           {(details?.note || (editable && (onEdit || onCancel))) &&
             <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border)] px-3 py-2 sm:px-4">
               {details?.note && <p className="min-w-0 flex-1 basis-48 whitespace-pre-wrap break-words text-sm">

@@ -4,7 +4,7 @@ import { itemDiscountText, orderDiscountText } from '@/lib/discount';
 import PriceTypeBadge from '@/components/PriceTypeBadge';
 import { orderContactText } from '@/lib/orderContact';
 import ExchangeOrderBadge from '@/components/ExchangeOrderBadge';
-import { exchangeOrderOrigins, returnDetailsLabel } from '@/lib/orderReturns';
+import { exchangeOrderOrigins, groupExchangeOrders, returnDetailsLabel } from '@/lib/orderReturns';
 import { validPackingBadge } from '@/lib/orderPacking';
 import { useState, useEffect, useMemo } from 'react';
 import {
@@ -426,6 +426,8 @@ export default function OrderHistory({
   // 조회 중인 주문에 연결된 네이버 원본만 확인한다. 이름이 같은 고객을 추측하지 않는다.
   const pickupLookupKey = JSON.stringify(filteredOrders.map(order => ({ id: order.id || order.orderNumber, memo: order.memo || '' })));
   const exchangeOrigins = useMemo(() => exchangeOrderOrigins(orders), [orders]);
+  const orderGroups = groupExchangeOrders(filteredOrders, exchangeOrigins);
+  const displayedOrders = orderGroups.flat();
   useEffect(() => {
     let active = true, version = 0;
     const refresh = async () => {
@@ -998,7 +1000,8 @@ export default function OrderHistory({
           </div>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 items-start">
-            {filteredOrders.map((order) => {
+            {orderGroups.map(group => {
+              const cards = group.map((order, groupIndex) => {
               const blacklistInfo = getBlacklistInfo(order.customerName);
               const isBlacklist = blacklistInfo?.isBlacklist;
               const isSelected = selectedOrders.includes(order.orderNumber);
@@ -1024,7 +1027,7 @@ export default function OrderHistory({
                 <div
                   key={order.orderNumber}
                   data-exchange={exchangeOrigin ? true : undefined}
-                  onClick={() => onViewOrder(order, filteredOrders)}
+                  onClick={() => onViewOrder(order, displayedOrders)}
                   className="order-history-card card-interactive rounded-xl p-4 border cursor-pointer select-none relative overflow-hidden"
                   style={{
                      background: exchangeOrigin ? `color-mix(in srgb, var(--purple) ${isSelected ? 21 : 12}%, var(--card))` : isSelected
@@ -1102,6 +1105,7 @@ export default function OrderHistory({
                     )}
                   </div>
 
+                  {group.length > 1 && <p className="order-exchange-role">{groupIndex === 0 ? '원주문' : '교체 주문'}</p>}
                   <div className="order-card-heading flex items-start gap-3 mb-3" data-discounted={discount.hasDiscount || undefined} data-tools={onDeleteOrder ? true : undefined}>
                     <input
                       type="checkbox"
@@ -1419,7 +1423,7 @@ export default function OrderHistory({
                   {/* Action buttons */}
                   <div className="order-history-actions flex flex-wrap" onClick={(e) => e.stopPropagation()}>
                     <button
-                      onClick={() => onViewOrder(order, filteredOrders)}
+                      onClick={() => onViewOrder(order, displayedOrders)}
                       className="flex-1 py-2 rounded-lg text-xs font-medium whitespace-nowrap flex items-center justify-center gap-1.5 transition-colors hover:bg-[var(--accent)] border"
                       style={{ borderColor: 'var(--border)', color: 'var(--foreground)' }}
                     >
@@ -1580,6 +1584,14 @@ export default function OrderHistory({
                     </div>
                   )}
                 </div>
+              );
+              });
+              if (cards.length < 2) return cards[0];
+              return (
+                <section key={group[0].orderNumber || group[0].id} className="order-exchange-group" aria-label="반품·교체로 연결된 주문">
+                  <h3><RotateCcw size={15} aria-hidden="true" /> 반품·교체 묶음 <span>{cards.length}건</span></h3>
+                  <div className="order-exchange-group-cards">{cards}</div>
+                </section>
               );
             })}
           </div>

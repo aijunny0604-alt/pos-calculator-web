@@ -1,3 +1,4 @@
+import './OrderReturnFlow.css';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { RotateCcw, X } from 'lucide-react';
 import ExchangeOrderDraft from '@/components/ExchangeOrderDraft';
@@ -24,7 +25,7 @@ export default function OrderReturnDialog({ order, orders = [], products = [], e
   const [draftReturnId] = useState(() => `RET-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`);
   const [details, setDetails] = useState(() => returnDetails(entry));
   const [quantities, setQuantities] = useState({});
-  const [createExchange, setCreateExchange] = useState(false);
+  const [exchangeMode, setExchangeMode] = useState(() => entry?.returnDetails?.exchangeOrderNumber ? 'link' : entry?.returnDetails?.replacement ? 'memo' : null);
   const [exchangeQuantities, setExchangeQuantities] = useState({});
   const [delivery, setDelivery] = useState('courier');
   const [saving, setSaving] = useState(false);
@@ -44,7 +45,7 @@ export default function OrderReturnDialog({ order, orders = [], products = [], e
     ? (order.returns || []).filter(item => item.returnId === entry.returnId).reduce((sum, item) => sum + (Number(item.total) || 0), 0)
     : total;
   const exchangeOrderNumber = details.kind === 'exchange' ? details.exchangeOrderNumber : '';
-  const newExchange = details.kind === 'exchange' && createExchange;
+  const newExchange = details.kind === 'exchange' && exchangeMode === 'new';
   const priceType = order.priceType === 'retail' ? 'retail' : 'wholesale';
   const exchangeItems = Object.entries(exchangeQuantities).map(([id, quantity]) => {
     const product = products.find(item => String(item.id) === id);
@@ -65,7 +66,6 @@ export default function OrderReturnDialog({ order, orders = [], products = [], e
   const difference = replacementAmount !== null && (entry || selected.length > 0) ? replacementAmount - returnAmount : null;
   const update = (key, value) => setDetails(previous => ({ ...previous, [key]: value }));
   const linkOrder = orderNumber => {
-    setCreateExchange(false);
     setDetails(previous => ({
       ...previous,
       kind: orderNumber ? 'exchange' : previous.kind,
@@ -81,7 +81,13 @@ export default function OrderReturnDialog({ order, orders = [], products = [], e
   const canSave = !saving && details.reason && (details.reason !== '기타' || details.note.trim()) &&
     (entry || (selected.length > 0 && !invalidQuantity && total <= remainingAmount)) &&
     (newExchange ? exchangeItems.length > 0 && exchangeItems.every(item => !item.invalid)
-      : details.kind !== 'exchange' || details.exchangeOrderNumber || details.replacement.trim());
+      : details.kind !== 'exchange' || (exchangeMode === 'link' && exchangeOrderNumber) || (exchangeMode === 'memo' && details.replacement.trim()));
+
+  const canCreateExchange = products.length > 0 && !entry?.returnDetails?.exchangeOrderNumber && Boolean(order.customerName);
+  const switchExchangeMode = (mode) => {
+    setExchangeMode(mode);
+    if (mode !== 'link') update('exchangeOrderNumber', '');
+  };
 
   useEffect(() => {
     const trigger = document.activeElement;
@@ -117,7 +123,7 @@ export default function OrderReturnDialog({ order, orders = [], products = [], e
         selections: selected.map(({ index, quantity }) => ({ index, quantity })),
         details: {
           kind: details.kind, reason: details.reason, note: details.note.trim(),
-          exchangeOrderNumber: isExchange ? details.exchangeOrderNumber : '',
+          exchangeOrderNumber: isExchange && exchangeMode === 'link' ? exchangeOrderNumber : '',
           replacement: isExchange ? details.replacement.trim() : '',
         },
         ...(newExchange && { exchange: {
@@ -139,7 +145,7 @@ export default function OrderReturnDialog({ order, orders = [], products = [], e
   return <ViewportModal className="move-dialog-backdrop fixed inset-0 z-[110] flex items-center justify-center p-3 sm:p-5"
     onClick={event => { if (event.target === event.currentTarget) close(); }}>
     <form ref={form} role="dialog" aria-modal="true" aria-labelledby={title} onSubmit={submit} onKeyDown={handleKeys}
-      className="move-dialog flex max-h-full w-full max-w-2xl flex-col overflow-hidden rounded-2xl border bg-[var(--card)] text-[var(--foreground)]">
+      className="move-dialog return-flow flex max-h-full w-full max-w-3xl flex-col overflow-hidden rounded-2xl border bg-[var(--card)] text-[var(--foreground)]">
       <header className="flex shrink-0 items-center justify-between gap-3 border-b border-[var(--border)] px-4 py-3 sm:px-6">
         <div className="min-w-0">
           <h2 id={title} className="flex items-center gap-2 text-lg"><RotateCcw size={19} className="shrink-0 text-[var(--warning)]" />{entry ? '반품 기록 수정' : !canEdit && entries.length ? '반품 기록 선택' : '반품·교체 처리'}</h2>
@@ -154,7 +160,7 @@ export default function OrderReturnDialog({ order, orders = [], products = [], e
             const items = order.returns.filter(row => row.returnId === item.returnId);
             const amount = items.reduce((sum, row) => sum + (Number(row.total) || 0), 0);
             return <button key={item.returnId} type="button" className={secondary + ' w-full text-left'}
-              onClick={() => { setEntry(item); setDetails(returnDetails(item)); closeButton.current?.focus(); }}>
+              onClick={() => { setEntry(item); setDetails(returnDetails(item)); setExchangeMode(item.returnDetails?.exchangeOrderNumber ? 'link' : item.returnDetails?.replacement ? 'memo' : null); closeButton.current?.focus(); }}>
               <span className="block">{formatDateTime(item.returnedAt) || '반품일 미등록'} · {formatPrice(amount)}원</span>
               <span className="mt-1 block break-words font-normal">{items.map(row => row.itemName || row.name).filter(Boolean).join(', ')}</span>
             </button>;
@@ -162,10 +168,10 @@ export default function OrderReturnDialog({ order, orders = [], products = [], e
         </section> : <fieldset disabled={saving} className="min-w-0 space-y-4">
           {!entry && <section aria-label="반품 품목" className="space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="font-semibold">반품 수량</h3>
+              <h3 className="return-flow-heading">반품할 상품</h3>
               <button type="button" className={secondary} onClick={() => setQuantities(Object.fromEntries(lines.map(line => [line.index, String(line.available)])))}>남은 수량 모두 선택</button>
             </div>
-            {lines.map(line => <label key={line.index} className="flex items-center justify-between gap-3 rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2">
+            {lines.map(line => <label key={line.index} className="return-flow-line" data-selected={Number(quantities[line.index]) > 0}>
               <span className="min-w-0 break-words"><span className="block font-medium">{line.name}</span><span className="text-sm text-[var(--muted-foreground)]">남은 {line.available}개 · {formatPrice(line.price)}원/개</span></span>
               <input aria-label={`${line.name} 반품 수량`} className={`${control} !w-20 shrink-0 text-center tabular-nums`} type="number" min="0" max={line.available} step="1"
                 inputMode="numeric" value={quantities[line.index] ?? ''} placeholder="0" onChange={event => setQuantities(previous => ({ ...previous, [line.index]: event.target.value }))} />
@@ -176,7 +182,8 @@ export default function OrderReturnDialog({ order, orders = [], products = [], e
             <label className="block text-sm font-semibold">처리 유형
                 <select className={`${control} mt-1`} value={details.kind} onChange={event => {
                   update('kind', event.target.value);
-                  if (event.target.value === 'return') setCreateExchange(false);
+                  if (event.target.value === 'return') setExchangeMode(null);
+                  else if (details.exchangeOrderNumber) setExchangeMode('link');
                 }}>
                 <option value="return">반품</option><option value="exchange">반품 후 교체</option>
               </select>
@@ -187,35 +194,45 @@ export default function OrderReturnDialog({ order, orders = [], products = [], e
               </select>
             </label>
           </div>
-          <div className="space-y-3 rounded-xl border border-[var(--border)] p-3">
-            {!newExchange && <ExchangeOrderPicker candidates={candidates} selected={selectedOrder} value={exchangeOrderNumber} onSelect={linkOrder} />}
-            {newExchange ? <>
-              <button type="button" className={secondary} onClick={() => setCreateExchange(false)}>기존 교체 주문 연결</button>
-              <ExchangeOrderDraft products={products} items={exchangeItems} total={exchangeTotal} priceType={priceType} delivery={delivery}
-                hasAddress={Boolean(order.customerAddress?.trim())} onQuantity={updateExchangeQuantity} onDelivery={setDelivery} />
-            </> : products.length > 0 && !exchangeOrderNumber && !entry?.returnDetails?.exchangeOrderNumber && order.customerName && (
-              <button type="button" className={secondary + ' text-[var(--primary)]'} onClick={() => {
-                update('kind', 'exchange');
-                setCreateExchange(true);
-              }}>오늘 교체 주문 만들기</button>
-            )}
-            {details.kind === 'exchange' && (
-              <label className="block text-sm font-semibold">교체 품목 또는 메모
-                <input className={`${control} mt-1`} maxLength={300} value={details.replacement} onChange={event => update('replacement', event.target.value)} placeholder="예: SNPK 114D - S 4개로 교체" />
-              </label>
-            )}
-            {difference !== null && <p className="text-sm font-semibold">주문 금액 차액 {difference > 0 ? '+' : ''}{formatPrice(difference)}원</p>}
-          </div>
+          {details.kind === 'exchange' && (
+            <section className="return-flow-exchange" aria-label="교체 주문 방식">
+              <h3 className="return-flow-heading">교체 상품 보내기</h3>
+              <div className="return-flow-options" role="group" aria-label="교체 주문 선택 방식">
+                {canCreateExchange && <button type="button" className="return-flow-option" data-primary="true"
+                  aria-pressed={newExchange} onClick={() => switchExchangeMode('new')}>
+                  <strong>오늘 교체 주문 만들기</strong>
+                  <small>보낼 상품을 골라 새 주문으로 접수</small>
+                </button>}
+                <button type="button" className="return-flow-option" aria-pressed={exchangeMode === 'link'}
+                  onClick={() => switchExchangeMode('link')}>
+                  <strong>이미 등록한 주문 연결</strong>
+                  <small>기존 주문을 찾아 반품 기록에 연결</small>
+                </button>
+              </div>
+              {newExchange && <ExchangeOrderDraft products={products} items={exchangeItems} total={exchangeTotal} priceType={priceType} delivery={delivery}
+                hasAddress={Boolean(order.customerAddress?.trim())} onQuantity={updateExchangeQuantity} onDelivery={setDelivery} />}
+              {exchangeMode === 'link' && <ExchangeOrderPicker candidates={candidates} selected={selectedOrder} value={exchangeOrderNumber} onSelect={linkOrder} />}
+              {exchangeMode !== 'memo' && !newExchange && !exchangeOrderNumber && <button type="button"
+                className="return-flow-note-toggle" onClick={() => switchExchangeMode('memo')}>주문 연결 없이 메모만 남기기</button>}
+              {exchangeMode !== null && (
+                <label className="block text-sm font-semibold">{exchangeMode === 'memo' ? '교체 품목 또는 메모' : '교체 메모 (선택)'}
+                  <input className={`${control} mt-1`} maxLength={300} value={details.replacement}
+                    onChange={event => update('replacement', event.target.value)} placeholder="예: DSQ1-S를 DSQ2-S로 교체" />
+                </label>
+              )}
+            </section>
+          )}
           <label className="block text-sm font-semibold">상세 사유{details.reason === '기타' ? '' : ' (선택)'}
             <textarea className={`${control} mt-1 resize-y`} rows={2} maxLength={500} value={details.note} onChange={event => update('note', event.target.value)} placeholder="예: 주문 품목과 다른 제품이 출고됨" />
           </label>
         </fieldset>}
       </div>
-      <footer className="move-dialog-footer flex shrink-0 flex-wrap items-center justify-end border-t border-[var(--border)] px-4 pb-3 pt-3 sm:px-6">
+      <footer className="return-flow-footer move-dialog-footer flex shrink-0 flex-wrap items-center justify-end border-t border-[var(--border)] px-4 pb-3 pt-3 sm:px-6">
         {error && <p role="alert" className="basis-full break-words text-sm text-[var(--destructive)]">{error}</p>}
         {canEdit && <strong className="mr-auto text-[var(--warning)]">
           {entry ? '기존 반품 금액' : '반품 금액'} {returnAmount > 0 ? '−' : ''}{formatPrice(returnAmount)}원
         </strong>}
+        {difference !== null && <p className="return-flow-difference">주문 금액 차액 {difference > 0 ? '+' : ''}{formatPrice(difference)}원</p>}
         <button type="button" className={secondary} disabled={saving} onClick={close}>취소</button>
         {canEdit && <button type="submit" disabled={!canSave} className="min-h-11 rounded-lg bg-[var(--primary)] px-4 py-2 text-sm font-semibold text-[var(--primary-foreground)]">
           {saving ? '저장 중…' : newExchange ? '기록 저장·교체 주문 접수' : entry ? '기록 저장' : '반품 확정'}
