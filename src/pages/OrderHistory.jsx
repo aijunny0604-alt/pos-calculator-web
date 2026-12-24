@@ -22,7 +22,7 @@ import { supabase, supabaseClient } from '@/lib/supabase';
 import LogenScanControl from '@/components/LogenScanControl';
 import { classifyOrderChannel, extractNaverBuyer, getNaverDispatchOrderId } from '@/lib/channelClassifier';
 import { NAVER_COURIERS, DEFAULT_COURIER_CODE } from '@/lib/naverCouriers';
-import { loadVisitPickupOrderIds } from '@/lib/storePickupIndicator';
+import { loadNaverOrderFlags } from '@/lib/storePickupIndicator';
 
 // 🚨 2026-07-16: 이 파일이 택배사 목록을 자체 복제하면서 로젠=LOGEN, 경동=KGB로 잘못 갖고 있었다.
 //    공유 모듈(naverCouriers)이 실측으로 교정한 값(로젠=KGB, 경동=KDEXP)과 반대라
@@ -99,7 +99,7 @@ export default function OrderHistory({
   showToast,
 }) {
   const [searchTerm, setSearchTerm] = useState('');
-  const [visitPickupOrderIds, setVisitPickupOrderIds] = useState(() => new Set());
+  const [orderFlags, setOrderFlags] = useState(() => ({ visitPickupIds: new Set(), canceledIds: new Set() }));
   const [dateFilter, setDateFilter] = useState('today');
   // 네이버 발송처리 모달 (사용자 요청 — OrderHistory 카드에서 송장 입력 + 발송처리)
   const [naverDispatchModal, setNaverDispatchModal] = useState(null);
@@ -393,7 +393,7 @@ export default function OrderHistory({
     return { count, total };
   })();
 
-  const filteredOrders = orders
+  const matchingOrders = orders
     .filter(filterByDate)
     .filter(order => {
       if (!customerFilter) return true;
@@ -424,7 +424,9 @@ export default function OrderHistory({
     });
 
   // 조회 중인 주문에 연결된 네이버 원본만 확인한다. 이름이 같은 고객을 추측하지 않는다.
-  const pickupLookupKey = JSON.stringify(filteredOrders.map(order => ({ id: order.id || order.orderNumber, memo: order.memo || '' })));
+  const pickupLookupKey = JSON.stringify(matchingOrders.map(order => ({ id: order.id || order.orderNumber, memo: order.memo || '' })));
+  const filteredOrders = matchingOrders.filter(order => !orderFlags.canceledIds.has(String(order.id || order.orderNumber)));
+  const hiddenCanceledCount = matchingOrders.length - filteredOrders.length;
   const exchangeOrigins = useMemo(() => exchangeOrderOrigins(orders), [orders]);
   const orderGroups = groupExchangeOrders(filteredOrders, exchangeOrigins);
   const displayedOrders = orderGroups.flat();
@@ -433,10 +435,13 @@ export default function OrderHistory({
     const refresh = async () => {
       const request = ++version;
       try {
-        const ids = await loadVisitPickupOrderIds(supabaseClient, JSON.parse(pickupLookupKey));
-        if (active && request === version) setVisitPickupOrderIds(ids);
+        const flags = await loadNaverOrderFlags(supabaseClient, JSON.parse(pickupLookupKey));
+        if (active && request === version) {
+          setOrderFlags(flags);
+          setSelectedOrders(previous => previous.filter(id => !flags.canceledIds.has(String(id))));
+        }
       } catch {
-        if (active && request === version) setVisitPickupOrderIds(new Set());
+        // 연결 오류가 나도 마지막으로 확인한 상태를 유지한다.
       }
     };
     refresh();
@@ -982,6 +987,12 @@ export default function OrderHistory({
         </div>
       </header>
 
+      {hiddenCanceledCount > 0 && (
+        <p className="px-2 sm:px-4 pt-2 text-xs text-[var(--muted-foreground)]">
+          네이버 취소 완료 {hiddenCanceledCount}건 제외 · 스마트스토어 주문에서 확인
+        </p>
+      )}
+
       {/* Order list — 모바일 하단 네비에 마지막 카드 버튼(장바구니 등) 가려짐 방지: pb 확대 */}
       <div className="px-2 sm:px-4 pt-4 pb-24 md:pb-4">
         {isLoading && (
@@ -1012,7 +1023,7 @@ export default function OrderHistory({
               const isReturned = (order.totalReturned || 0) > 0 || order.returns?.length > 0;
               const exchangeOrigin = exchangeOrigins.get(order.orderNumber || order.id);
               const discount = getOrderDiscountSummary(order);
-              const hasVisitPickup = visitPickupOrderIds.has(String(order.id || order.orderNumber));
+              const hasVisitPickup = orderFlags.visitPickupIds.has(String(order.id || order.orderNumber));
               // 네이버 스마트스토어 경유 주문 — channelClassifier로 통합 (M2: DRY 적용)
               const isNaverOrder = classifyOrderChannel(order, customers) === 'naver';
               // memo 에서 실제 구매자 이름 추출 (옛 엠파츠 거래처 데이터 호환용)

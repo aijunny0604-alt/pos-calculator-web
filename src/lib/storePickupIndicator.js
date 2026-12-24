@@ -11,9 +11,40 @@ export function isVisitPickup(order, items = []) {
   return method === 'VISIT_RECEIPT' || items.some(item => (item?.raw_payload?.productOrder?.expectedDeliveryMethod || item?.raw_payload?.delivery?.deliveryMethod) === 'VISIT_RECEIPT');
 }
 
-export async function loadVisitPickupOrderIds(client, orders) {
+const CANCELED_STATUSES = new Set(['CANCELED', 'CANCELED_BY_NOPAYMENT', 'cancelled']);
+const isCanceled = status => CANCELED_STATUSES.has(status);
+
+export function resolveNaverOrderFlags(entries, externalOrders, itemsByOrder) {
+  const visitPickupIds = new Set();
+  const canceledIds = new Set();
+  const byInternal = new Map();
+  const byProvider = new Map();
+  for (const row of externalOrders) {
+    const internalId = String(row.internal_order_id || '');
+    if (internalId) {
+      if (!byInternal.has(internalId)) byInternal.set(internalId, []);
+      byInternal.get(internalId).push(row);
+    }
+    if (row.provider_order_id != null) byProvider.set(String(row.provider_order_id), row);
+  }
+  for (const entry of entries) {
+    const explicit = entry.providerIds.map(id => byProvider.get(id));
+    const linked = [...new Set([...(byInternal.get(entry.id) || []), ...explicit.filter(Boolean)])];
+    const itemsFor = row => itemsByOrder.get(String(row.id)) || [];
+    if (linked.some(row => isVisitPickup(row, itemsFor(row)))) visitPickupIds.add(entry.id);
+
+    if (!linked.length || explicit.some(row => !row || (row.internal_order_id && String(row.internal_order_id) !== entry.id))) continue;
+    if (linked.every(row => isCanceled(row.order_status) &&
+        itemsFor(row).every(item => isCanceled(item.raw_payload?.productOrder?.productOrderStatus)))) {
+      canceledIds.add(entry.id);
+    }
+  }
+  return { visitPickupIds, canceledIds };
+}
+
+export async function loadNaverOrderFlags(client, orders) {
   const entries = (orders || []).map(order => ({ id: String(order.id || order.orderNumber || ''), providerIds: naverOrderIds(order) })).filter(order => order.id);
-  if (!entries.length) return new Set();
+  if (!entries.length) return { visitPickupIds: new Set(), canceledIds: new Set() };
   const internalIds = [...new Set(entries.map(order => order.id))];
   const providerIds = [...new Set(entries.flatMap(order => order.providerIds))];
   const external = new Map();
@@ -30,7 +61,7 @@ export async function loadVisitPickupOrderIds(client, orders) {
   };
   for (const [field, values] of [['internal_order_id', internalIds], ['provider_order_id', providerIds]]) {
     for (let offset = 0; offset < values.length; offset += 100) {
-      const data = await fetchRows('external_orders', 'id,provider,provider_order_id,internal_order_id,raw_payload,naver_dispatch_company_code,naver_dispatch_succeeded_at', field, values.slice(offset, offset + 100), true);
+      const data = await fetchRows('external_orders', 'id,provider,provider_order_id,internal_order_id,order_status,raw_payload,naver_dispatch_company_code,naver_dispatch_succeeded_at', field, values.slice(offset, offset + 100), true);
       for (const row of data || []) if (row.id != null && row.provider === 'naver') external.set(String(row.id), row);
     }
   }
@@ -44,6 +75,9 @@ export async function loadVisitPickupOrderIds(client, orders) {
       itemsByOrder.get(id).push(item);
     }
   }
-  const visit = [...external.values()].filter(order => isVisitPickup(order, itemsByOrder.get(String(order.id)) || []));
-  return new Set(entries.filter(entry => visit.some(row => String(row.internal_order_id || '') === entry.id || entry.providerIds.includes(String(row.provider_order_id || '')))).map(entry => entry.id));
+  return resolveNaverOrderFlags(entries, external.values(), itemsByOrder);
+}
+
+export async function loadVisitPickupOrderIds(client, orders) {
+  return (await loadNaverOrderFlags(client, orders)).visitPickupIds;
 }
