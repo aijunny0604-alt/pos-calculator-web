@@ -624,8 +624,25 @@ export default function ShippingLabel({ orders = [], customers = [], savedCarts 
     const workbook = new ExcelJS.Workbook();
     const worksheet = workbook.addWorksheet('택배 송장');
     const headerHeight = 55, colHeaderHeight = 45, dataHeight = 60, addrHeight = 50;
-    worksheet.pageSetup = { paperSize: 9, orientation: 'landscape', horizontalCentered: true, verticalCentered: true, margins: { left: 0, right: 0, top: 0, bottom: 0, header: 0, footer: 0 } };
+    Object.assign(worksheet.pageSetup, {
+      paperSize: 9, orientation: 'landscape', horizontalCentered: true,
+      fitToPage: true, fitToWidth: 1, fitToHeight: 1,
+      margins: { left: 0.3, right: 0.3, top: 0.35, bottom: 0.35, header: 0.15, footer: 0.15 },
+    });
+    delete worksheet.pageSetup.scale;
     worksheet.columns = [{ width: 7 }, { width: 22 }, { width: 11 }, { width: 13 }, { width: 18 }, { width: 28 }, { width: 22 }];
+    // 병합된 주소 셀은 Excel에서 자동 높이 조절이 되지 않아 줄 수를 직접 계산한다.
+    const minimumHeights = new Map();
+    const linesFor = (value, width) => String(value ?? '').split(/\r?\n/).reduce((count, line) => {
+      const units = Array.from(line).reduce((sum, char) => sum + (char.charCodeAt(0) < 128 ? 1 : 2), 0);
+      return count + Math.max(1, Math.ceil(units / Math.max(1, Math.floor(width * 0.8) - 1)));
+    }, 0);
+    const sizeRow = (row, lines, preferred) => {
+      const minimum = Math.min(409, 21 * lines + 7);
+      minimumHeights.set(row.number, minimum);
+      row.height = Math.max(preferred, minimum);
+    };
+    const addressWidth = worksheet.columns.reduce((sum, column) => sum + column.width, 0);
     const thinBorder = { top: { style: 'thin' }, left: { style: 'thin' }, bottom: { style: 'thin' }, right: { style: 'thin' } };
     const headers = ['번호', '받는곳', '배송', '포장', '운임', '품명', '연락처'];
     let rowNum = 1;
@@ -698,8 +715,8 @@ export default function ShippingLabel({ orders = [], customers = [], savedCarts 
             cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
             cell.border = thinBorder;
           });
-          const maxLines = Math.max((packagingValue.match(/,/g) || []).length + 1, (shippingCostValue.match(/,/g) || []).length + 1);
-          dataRow.height = Math.max(dataHeight, 35 * maxLines);
+          const maxLines = Math.max(...rowData.map((value, idx) => linesFor(value, worksheet.columns[idx].width)));
+          sizeRow(dataRow, maxLines, dataHeight);
           rowNum++;
           const smemoX = parseShippingMemo(order);
           const addrText = [address, smemoX ? `📝 배송메모: ${smemoX}` : ''].filter(Boolean).join('\n');
@@ -722,7 +739,7 @@ export default function ShippingLabel({ orders = [], customers = [], savedCarts 
             }
             addrRow.getCell(1).alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
             addrRow.getCell(1).border = thinBorder;
-            addrRow.height = smemoX ? addrHeight + 22 : addrHeight;
+            sizeRow(addrRow, linesFor(addrText, addressWidth), addrHeight);
             rowNum++;
           }
         });
@@ -743,8 +760,8 @@ export default function ShippingLabel({ orders = [], customers = [], savedCarts 
             cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
             cell.border = thinBorder;
           });
-          const maxLines = Math.max((packagingValue.match(/,/g) || []).length + 1, (shippingCostValue.match(/,/g) || []).length + 1);
-          dataRow.height = Math.max(dataHeight, 35 * maxLines);
+          const maxLines = Math.max(...rowData.map((value, idx) => linesFor(value, worksheet.columns[idx].width)));
+          sizeRow(dataRow, maxLines, dataHeight);
           rowNum++;
           if (entry.address) {
             worksheet.mergeCells(`A${rowNum}:G${rowNum}`);
@@ -753,7 +770,7 @@ export default function ShippingLabel({ orders = [], customers = [], savedCarts 
             addrRow.getCell(1).font = { size: 12, bold: isPrepaid, name: 'Malgun Gothic' };
             addrRow.getCell(1).alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
             addrRow.getCell(1).border = thinBorder;
-            addrRow.height = addrHeight;
+            sizeRow(addrRow, linesFor(entry.address, addressWidth), addrHeight);
             rowNum++;
           }
         });
@@ -762,6 +779,24 @@ export default function ShippingLabel({ orders = [], customers = [], savedCarts 
 
     const lastRow = rowNum - 1;
     if (lastRow > 1) {
+      worksheet.pageSetup.printArea = "A1:G" + lastRow;
+      // A4 가로 높이에서 여백과 인쇄 오차를 제외하고, 빈 공간만 비례 축소한다.
+      const availableHeight = 535;
+      const rows = worksheet.getRows(1, lastRow);
+      const heights = rows.map(row => {
+        const preferred = row.height || worksheet.properties.defaultRowHeight;
+        const minimum = minimumHeights.get(row.number) ?? (row.hasValues ? 28 : 6);
+        return { row, preferred, minimum };
+      });
+      const total = heights.reduce((sum, item) => sum + item.preferred, 0);
+      const required = heights.reduce((sum, item) => sum + item.minimum, 0);
+      if (total > availableHeight) {
+        const ratio = required >= availableHeight ? 0 : (availableHeight - required) / (total - required);
+        for (const { row, preferred, minimum } of heights) {
+          row.height = minimum + (preferred - minimum) * ratio;
+        }
+        if (required > availableHeight) worksheet.pageSetup.fitToHeight = 0;
+      }
       worksheet.addConditionalFormatting({
         ref: `A1:G${lastRow}`,
         rules: [{ type: 'expression', formulae: ['$C1="선불"'], style: { font: { bold: true } } }]
