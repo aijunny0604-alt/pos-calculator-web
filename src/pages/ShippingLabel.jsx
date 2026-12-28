@@ -642,12 +642,15 @@ export default function ShippingLabel({ orders = [], customers = [], savedCarts 
       minimumHeights.set(row.number, minimum);
       row.height = Math.max(preferred, minimum);
     };
+    const blockStarts = [];
     const addressWidth = worksheet.columns.reduce((sum, column) => sum + column.width, 0);
     const thinBorder = { top: { style: 'thin' }, left: { style: 'thin' }, bottom: { style: 'thin' }, right: { style: 'thin' } };
     const headers = ['번호', '받는곳', '배송', '포장', '운임', '품명', '연락처'];
     let rowNum = 1;
 
     senderList.forEach((sender, senderIndex) => {
+      // 첫 송장은 발송처 제목과 열 제목까지 함께 넘긴다.
+      blockStarts.push(rowNum);
       if (senderIndex > 0) rowNum++;
       worksheet.mergeCells(`A${rowNum}:G${rowNum}`);
       const senderHeaderRow = worksheet.getRow(rowNum);
@@ -705,6 +708,7 @@ export default function ShippingLabel({ orders = [], customers = [], savedCarts 
           const shippingCostValue = String(setting.shippingCost || '');
           const packagingDisplay = packagingValue.includes(',') ? packagingValue.split(',').join('\n') : packagingValue;
           const shippingDisplay = shippingCostValue.includes(',') ? shippingCostValue.split(',').join('\n') : shippingCostValue;
+          if (dataIndex > 1) blockStarts.push(rowNum);
           const dataRow = worksheet.getRow(rowNum);
           const rowData = [dataIndex, shippingName(order) || '', setting.paymentType, packagingDisplay, shippingDisplay, mostExpensive, phone];
           dataIndex++;
@@ -750,6 +754,7 @@ export default function ShippingLabel({ orders = [], customers = [], savedCarts 
           const shippingCostValue = String(entry.shippingCost || '');
           const packagingDisplay = packagingValue.includes(',') ? packagingValue.split(',').join('\n') : packagingValue;
           const shippingDisplay = shippingCostValue.includes(',') ? shippingCostValue.split(',').join('\n') : shippingCostValue;
+          if (dataIndex > 1) blockStarts.push(rowNum);
           const dataRow = worksheet.getRow(rowNum);
           const rowData = [dataIndex, entry.name || '', entry.paymentType, packagingDisplay, shippingDisplay, entry.product || '상품', entry.phone || ''];
           dataIndex++;
@@ -795,7 +800,28 @@ export default function ShippingLabel({ orders = [], customers = [], savedCarts 
         for (const { row, preferred, minimum } of heights) {
           row.height = minimum + (preferred - minimum) * ratio;
         }
-        if (required > availableHeight) worksheet.pageSetup.fitToHeight = 0;
+        if (required > availableHeight) {
+          // Excel의 자동 맞춤은 수동 페이지 나누기를 무시하므로 여러 장은 고정 배율로 출력한다.
+          const blocks = blockStarts.map((start, index) => {
+            const end = blockStarts[index + 1] ?? lastRow + 1;
+            const height = rows.slice(start - 1, end - 1).reduce((sum, row) => sum + row.height, 0);
+            return { start, height };
+          });
+          const tallest = blocks.reduce((max, block) => Math.max(max, block.height), 0);
+          const scale = Math.min(90, Math.floor(availableHeight * 100 / tallest));
+          worksheet.pageSetup.fitToPage = false;
+          worksheet.pageSetup.scale = scale;
+          delete worksheet.pageSetup.fitToWidth;
+          delete worksheet.pageSetup.fitToHeight;
+          let used = 0;
+          for (const { start, height } of blocks) {
+            if (used && (used + height) * scale > availableHeight * 100) {
+              worksheet.getRow(start - 1).addPageBreak(1, 16384);
+              used = 0;
+            }
+            used += height;
+          }
+        }
       }
       worksheet.addConditionalFormatting({
         ref: `A1:G${lastRow}`,

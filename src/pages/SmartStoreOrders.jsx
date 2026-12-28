@@ -399,6 +399,26 @@ function ProductThumb({ productId, images, onZoom, size = 44 }) {
   );
 }
 
+function hasConfirmedShipment(order, items) {
+  if (order.needs_naver_dispatch || order.naver_dispatch_error || order.naver_cancel_succeeded_at) return false;
+  const status = storeOrderStatus(order, items);
+  const synced = ['DISPATCHED', 'DELIVERING', 'DELIVERED', 'DELIVERED_COMPLETED', 'PURCHASE_DECIDED'].includes(status);
+  if (!synced && !order.naver_dispatch_succeeded_at) return false;
+  const state = orderStage(order, items);
+  if (state.canceled || state.unpaid || status?.includes('EXCHANGE')) return false;
+  return !!String(order.naver_dispatch_tracking ?? '').trim() ||
+    (items.length > 0 && items.every(item => String(item.tracking_number ?? '').trim()));
+}
+
+function ShipmentBadge() {
+  return (
+    <span className="inline-flex items-center justify-center rounded-full px-2 py-1 text-xs font-bold whitespace-nowrap text-white"
+      style={{ background: '#047857' }} title="송장 등록 및 발송 완료">
+      ✓ 발송 완료
+    </span>
+  );
+}
+
 export default function SmartStoreOrders({
   products = [],
   customers = [],
@@ -1958,7 +1978,8 @@ export default function SmartStoreOrders({
               const rowClaim = getClaimInfo(order, itemsForOrder);
               const rowClaimColor = rowClaim ? (CLAIM_COLORS[rowClaim.type] || '#ff4d6d') : null;
               const rowVisit = isVisitReceiptOrder(order, itemsForOrder);
-              const rowAccent = rowClaimColor || (rowVisit ? '#7656bc' : null);
+              const shipmentDone = !rowVisit && !rowClaim && hasConfirmedShipment(order, itemsForOrder);
+              const rowAccent = rowClaimColor || (rowVisit ? '#7656bc' : shipmentDone ? '#059669' : null);
               return (
                 <div key={order.id} className="border-b" data-visit-receipt={rowVisit} data-claim={!!rowClaim} style={{ borderColor: 'var(--border)', borderLeft: rowAccent ? `4px solid ${rowAccent}` : undefined, background: rowAccent ? `color-mix(in srgb, ${rowAccent} ${rowClaimColor ? 10 : 12}%, var(--card))` : undefined }}>
                 <div
@@ -2032,8 +2053,8 @@ export default function SmartStoreOrders({
                           title={`구매자 ${claim.label} — 판매자센터에서 처리`}>🚨 {claim.label}</span>
                       ) : null;
                     })()}
-                    {order.naver_dispatch_succeeded_at ? (
-                      <span className="text-[11px] font-bold text-center" style={{ color: '#03c75a' }} title="네이버 발송완료">✓ 발송</span>
+                    {shipmentDone ? (
+                      <ShipmentBadge />
                     ) : order.naver_confirm_succeeded_at && orderStage(order, itemsForOrder).stage < 2 ? (
                       <span className="text-[11px] font-bold text-center" style={{ color: '#a78bfa' }} title="네이버 발주확인">✓ 발주확인</span>
                     ) : null}
@@ -2403,7 +2424,8 @@ export default function SmartStoreOrders({
           // 🚫 블랙리스트 구매자 — 카드 전체 진한 빨강 차별화 (클레임 색보다 우선. 즉시 눈에 띄게)
           const isBlackBuyer = buyerBlacklisted(order);
           const cardVisit = isVisitReceiptOrder(order, items);
-          const accentColor = isBlackBuyer ? '#dc2626' : claimColor || (cardVisit ? '#7656bc' : null);
+          const shipmentDone = !cardVisit && !cardClaim && hasConfirmedShipment(order, items);
+          const accentColor = isBlackBuyer ? '#dc2626' : claimColor || (cardVisit ? '#7656bc' : shipmentDone ? '#059669' : null);
 
           return (
             <div key={order.id} className="order-hover-premium rounded-xl border-2 overflow-hidden shadow-sm relative" data-visit-receipt={cardVisit} data-claim={!!cardClaim}
@@ -2461,13 +2483,7 @@ export default function SmartStoreOrders({
                     ✓ 발주확인
                   </span>
                 )}
-                {order.naver_dispatch_succeeded_at && (
-                  <span className="px-2 py-0.5 rounded text-[11px] font-bold flex items-center gap-0.5"
-                    style={{ background: 'rgba(0,255,136,0.18)', color: '#00ff88', border: '1px solid rgba(0,255,136,0.35)' }}
-                    title={`네이버 발송처리 완료 ${fmtDate(order.naver_dispatch_succeeded_at)}`}>
-                    ✓ 발송완료
-                  </span>
-                )}
+                {shipmentDone && <ShipmentBadge />}
                 {isStoreAwaitingDispatch(order, items) && order.needs_naver_dispatch && !order.naver_dispatch_error && (
                   <span className="px-2 py-0.5 rounded text-[11px] font-bold" style={{ color: 'var(--primary)', background: 'var(--accent)' }}>발송 처리 중</span>
                 )}
