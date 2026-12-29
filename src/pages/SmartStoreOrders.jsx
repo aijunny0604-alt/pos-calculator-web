@@ -410,6 +410,72 @@ function hasConfirmedShipment(order, items) {
     (items.length > 0 && items.every(item => String(item.tracking_number ?? '').trim()));
 }
 
+function shipmentNumber(item, order) {
+  return item.tracking_number || item.raw_payload?.delivery?.trackingNumber ||
+    (order.naver_dispatch_succeeded_at ? order.naver_dispatch_tracking : '');
+}
+
+function courierName(code) {
+  return DELIVERY_COMPANIES.find(company => company.code === code)?.name || code || '';
+}
+
+function TrackingEditor({ order, items }) {
+  const dialog = useRef(null);
+  const [message, setMessage] = useState('');
+  const [open, setOpen] = useState(false);
+  const changed = items.some(item => item.raw_payload?.trackingHistory?.length);
+  const copy = async id => {
+    try {
+      await navigator.clipboard.writeText(String(id));
+      setMessage('상품주문번호를 복사했습니다.');
+    } catch {
+      setMessage('상품주문번호를 직접 선택해 복사해 주세요.');
+    }
+  };
+  if (order.provider !== 'naver') return null;
+  return (
+    <div onClick={event => event.stopPropagation()}>
+      <button type="button" title="네이버 송장 수정 및 변경 이력" className="rounded-lg border px-2 py-2 text-xs font-bold whitespace-nowrap"
+        style={{ color: 'var(--primary)', borderColor: 'var(--primary)' }}
+        onClick={() => {
+          setMessage('');
+          setOpen(true);
+          dialog.current.showModal();
+        }}>
+        {changed ? '송장 수정 · 이력' : '송장 수정'}
+      </button>
+      <dialog ref={dialog} onClose={() => setOpen(false)} className="m-auto w-[94vw] max-w-lg rounded-2xl p-0 shadow-xl backdrop:bg-black/50"
+        style={{ background: 'var(--card)', color: 'var(--foreground)' }} aria-label="송장 수정 및 이력">
+        {open && <div className="max-h-[85dvh] overflow-y-auto p-5 space-y-4 text-sm">
+          <div className="flex justify-between items-center">
+            <strong className="text-lg">송장 수정 및 이력</strong>
+            <button type="button" className="border rounded-lg px-3 py-2" onClick={() => dialog.current.close()}>닫기</button>
+          </div>
+          <p>상품주문번호로 네이버 발주·발송관리에서 검색한 뒤 송장을 수정하세요. 매장 PC가 동기화하면 여기에 반영됩니다.</p>
+          {items.map(item => {
+            const id = item.provider_product_order_id;
+            const number = shipmentNumber(item, order);
+            const company = courierName(item.delivery_company_code || item.raw_payload?.delivery?.deliveryCompany) || item.delivery_company_name || order.naver_dispatch_company_name;
+            const history = item.raw_payload?.trackingHistory || [];
+            return <section key={item.id} className="rounded-xl border p-3 space-y-2 break-words">
+              <strong>{item.provider_product_name}</strong>
+              <div>상품주문번호 {id}</div>
+              {number && <a className="block font-bold underline" style={{ color: 'var(--primary)' }} href={trackingUrl(company, number)} target="_blank" rel="noopener noreferrer">현재 송장 · {company} {number}</a>}
+              {history.slice().reverse().map((entry,index) => <div key={index} className="border-t pt-2 text-xs">
+                <div>변경 확인 · {fmtDate(entry.observedAt)}</div>
+                <div className="font-semibold">{courierName(entry.previousCompany)} {entry.from} → {courierName(entry.company)} {entry.to}</div>
+              </div>)}
+              {id && <a className="inline-block rounded-lg px-3 py-2 font-bold text-white bg-emerald-700" href="https://sell.smartstore.naver.com/#/naverpay/sale/delivery" target="_blank" rel="noopener noreferrer" onClick={() => copy(id)}>번호 복사 후 네이버 열기 ↗</a>}
+            </section>;
+          })}
+          {!items.length && <p>상품주문 정보를 불러온 뒤 다시 열어 주세요.</p>}
+          <div role="status">{message}</div>
+        </div>}
+      </dialog>
+    </div>
+  );
+}
+
 function ShipmentBadge() {
   return (
     <span className="inline-flex items-center justify-center rounded-full px-2 py-1 text-xs font-bold whitespace-nowrap text-white"
@@ -890,7 +956,7 @@ export default function SmartStoreOrders({
     const rows = filtered.map((o) => {
       const its = itemsByOrder[o.id] || [];
       const prod = its.map((i) => i.provider_product_name).filter(Boolean).join(' / ');
-      const track = its.map((i) => i.tracking_number).filter(Boolean).join(' / ');
+      const track = its.map((i) => shipmentNumber(i, o)).filter(Boolean).join(' / ');
       const statusLabel = STATUS_LABEL[storeOrderStatus(o, its)]?.label || o.order_status || '';
       return [fmtDate(o.received_at), o.buyer_name, o.buyer_phone, o.buyer_address, o.provider_order_id,
         prod, orderPaymentTotal(o, its) ?? '금액 확인 필요', statusLabel, o.delivery_policy_type || '', track].map(esc).join(',');
@@ -2093,6 +2159,7 @@ export default function SmartStoreOrders({
                       <ActionBtn onClick={() => openDispatch(order)} icon={Truck} label="발송" variant="green"
                         title={isVisitReceiptOrder(order, itemsForOrder) ? '택배로 발송처리 (송장번호 입력)' : '발송처리'} />
                     )}
+                    {shipmentDone && <TrackingEditor order={order} items={itemsForOrder} />}
                     <ActionBtn onClick={() => handleCreateShippingLabel(order)} icon={Printer} label="송장" variant="blue" title="택배 송장" />
                     {!isOrderDone(order) && !rowExchange && (
                       <ActionBtn onClick={() => cancelOrder(order)} icon={Ban} label="취소" variant="red" title="주문 취소(로컬 표시)" />
@@ -2221,17 +2288,14 @@ export default function SmartStoreOrders({
                     {order.naver_dispatch_succeeded_at && (
                       <div className="text-[11px] font-semibold" style={{ color: '#00ff88' }}>
                         ✓ 네이버 발송완료 — {fmtDate(order.naver_dispatch_succeeded_at)}
-                        {order.naver_dispatch_company_name && order.naver_dispatch_tracking && (
-                          <a href={trackingUrl(order.naver_dispatch_company_name, order.naver_dispatch_tracking)}
-                            target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()}
-                            className="ml-2 inline-flex items-center gap-1 px-1.5 py-0.5 rounded font-bold hover:underline"
-                            style={{ background: 'rgba(59,130,246,0.15)', color: '#3b82f6' }} title="배송조회">
-                            {order.naver_dispatch_company_name} · {order.naver_dispatch_tracking}<Search className="w-3 h-3" />
-                          </a>
-                        )}
                       </div>
                     )}
                     {/* 네이버 주문 추가정보 (실수령액/주문자·받는분/유입경로 등) */}
+                    {shipmentDone && <div className="flex flex-wrap gap-2 items-center">
+                      {[...new Set(itemsForOrder.map(item => shipmentNumber(item, order)).filter(Boolean))].map(number =>
+                        <a key={number} href={trackingUrl('', number)} target="_blank" rel="noopener noreferrer" className="font-bold underline">현재 송장 {number}</a>)}
+                      <TrackingEditor order={order} items={itemsForOrder} />
+                    </div>}
                     <StoreShippingDetails order={order} items={itemsForOrder} />
                     <NaverOrderMeta order={order} items={itemsForOrder} />
                     {/* 상품 리스트 */}
@@ -2769,7 +2833,7 @@ export default function SmartStoreOrders({
                       <span>{i.delivery_company_name} · </span>
                       {i.tracking_number ? (
                         <a
-                          href={trackingUrl(i.delivery_company_name, i.tracking_number)}
+                          href={trackingUrl(courierName(i.delivery_company_code) || i.delivery_company_name, i.tracking_number)}
                           target="_blank" rel="noopener noreferrer"
                           onClick={(e) => e.stopPropagation()}
                           className="underline font-semibold inline-flex items-center gap-0.5 hover:opacity-80"
@@ -2832,6 +2896,7 @@ export default function SmartStoreOrders({
                 >
                   <Printer className="w-4 h-4" />송장
                 </button>
+                {shipmentDone && <TrackingEditor order={order} items={items} />}
                 {!isOrderDone(order) && !cardExchange && (
                   <button
                     onClick={() => cancelOrder(order)}
