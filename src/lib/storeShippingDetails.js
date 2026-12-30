@@ -20,6 +20,6 @@ export function storeShippingDetails(order={},items=[],now=Date.now()) {
     const due=po.dispatchDueDate || (!items.length?order.dispatch_due_date:null);
     const delayed=!!(po.delayedDispatchReason||po.delayedDispatchDetailedReason);
     const dueTime=due?Date.parse(due):NaN;
-    return {id:item.provider_product_order_id||po.productOrderId||index,name:item.provider_product_name||po.productName||'주문 발송 정보',status:statuses[status]||status||'상태 미제공',placeStatus:po.placeOrderStatus==='OK'?'발주확인 완료':po.placeOrderStatus==='NOT_YET'?'발주확인 전':po.placeOrderStatus||'미제공',due,delayed,reason:reasons[po.delayedDispatchReason]||po.delayedDispatchReason||'사유 미제공',detail:po.delayedDispatchDetailedReason||'',overdue:!done&&Number.isFinite(dueTime)&&dueTime<now,done,dispatched,confirmed:po.placeOrderDate,claim:claims[index]?.progress ? null : po.claimStatus||null};
+    return {option:item.provider_product_option || po.productOption, quantity:item.quantity ?? po.quantity, id:item.provider_product_order_id||po.productOrderId||index,name:item.provider_product_name||po.productName||'주문 발송 정보',status:statuses[status]||status||'상태 미제공',placeStatus:po.placeOrderStatus==='OK'?'발주확인 완료':po.placeOrderStatus==='NOT_YET'?'발주확인 전':po.placeOrderStatus||'미제공',due,delayed,reason:reasons[po.delayedDispatchReason]||po.delayedDispatchReason||'사유 미제공',detail:po.delayedDispatchDetailedReason||'',overdue:!done&&Number.isFinite(dueTime)&&dueTime<now,done,dispatched,confirmed:po.placeOrderDate,claim:claims[index]?.progress ? null : po.claimStatus||null};
   });
 }

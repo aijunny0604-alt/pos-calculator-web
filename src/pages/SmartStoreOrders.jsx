@@ -18,7 +18,7 @@ import { ORDER_STEPS, orderStage, storeOrderStatus, isStoreOrderTerminal, getSto
 import { NAVER_COURIERS as DELIVERY_COMPANIES, DEFAULT_COURIER_CODE } from '@/lib/naverCouriers';
 import { getClaimInfo, exchangeProgress, saveStoreQueue, validateStoreConversion } from '@/lib/storeOrderSafety';
 import SyncMonitorWidget from '@/components/SyncMonitorWidget';
-import StoreShippingDetails from '@/components/StoreShippingDetails';
+import StoreShippingDetails, { StoreProductChoice } from '@/components/StoreShippingDetails';
 import StoreCatalog from '@/components/StoreCatalog';
 import StoreSoldOutAlerts, { useStoreSoldOutAlerts } from '@/components/StoreSoldOutAlerts';
 import StoreFinance from '@/components/StoreFinance';
@@ -2308,14 +2308,9 @@ export default function SmartStoreOrders({
                           <div key={it.id} className="p-2.5 rounded border text-sm"
                             style={{ background: 'var(--card)', borderColor: 'var(--border)' }}>
                             {/* [정보][대문 이미지][금액] — 상세 모달과 동일 배치 (2026-07-23) */}
-                            <div className="flex gap-3 items-center">
-                              <div className="flex-1 min-w-0 space-y-1">
-                                <div className="font-bold text-[16px] break-keep">{it.provider_product_name}</div>
-                                {it.provider_product_option && (
-                                  <div className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[15px] font-bold break-keep" style={{ background: 'rgba(59,130,246,0.12)', color: '#2f7df0', border: '1px solid rgba(59,130,246,0.3)' }}>
-                                    🎚️ {it.provider_product_option}
-                                  </div>
-                                )}
+                            <div className="flex flex-wrap gap-3 items-center">
+                              <div className="w-full sm:flex-1 min-w-0 space-y-1">
+                                <StoreProductChoice name={it.provider_product_name} option={it.provider_product_option || it.raw_payload?.productOrder?.productOption} quantity={it.quantity} />
                                 {naverProductUrl(it) && (
                                   <a href={naverProductUrl(it)} target="_blank" rel="noopener noreferrer"
                                     onClick={(e) => e.stopPropagation()}
@@ -2326,7 +2321,6 @@ export default function SmartStoreOrders({
                                   </a>
                                 )}
                                 <div className="flex items-center gap-2 flex-wrap">
-                                  <span className="px-2.5 py-1 rounded-lg text-[17px] font-extrabold leading-none" style={{ background: 'var(--primary)', color: '#fff' }} title="수량">×{it.quantity}</span>
                                   <span className="text-sm opacity-70 whitespace-nowrap">단가 {fmtNum(it.unit_price)}원</span>
                                 </div>
                               </div>
@@ -2651,16 +2645,9 @@ export default function SmartStoreOrders({
                   return (
                     <div key={it.id} className="space-y-1">
                       {/* [정보][대문 이미지][금액] — 이미지를 금액 왼쪽 여백에 크게 (사장님 요청 2026-07-23) */}
-                      <div className="flex gap-3 items-center">
-                        <div className="flex-1 min-w-0 space-y-1">
-                          <div className="text-[16px] font-bold leading-snug break-keep">
-                            {it.provider_product_name}
-                          </div>
-                          {it.provider_product_option && (
-                            <div className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[15px] font-bold break-keep" style={{ background: 'rgba(59,130,246,0.12)', color: '#2f7df0', border: '1px solid rgba(59,130,246,0.3)' }}>
-                              🎚️ {it.provider_product_option}
-                            </div>
-                          )}
+                      <div className="flex flex-wrap gap-3 items-center">
+                        <div className="w-full sm:flex-1 min-w-0 space-y-1">
+                          <StoreProductChoice name={it.provider_product_name} option={it.provider_product_option || it.raw_payload?.productOrder?.productOption} quantity={it.quantity} />
                           {naverProductUrl(it) && (
                             <a href={naverProductUrl(it)} target="_blank" rel="noopener noreferrer"
                               className="inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded"
@@ -2670,7 +2657,6 @@ export default function SmartStoreOrders({
                             </a>
                           )}
                           <div className="flex items-center gap-2 flex-wrap">
-                            <span className="px-2.5 py-1 rounded-lg text-[17px] font-extrabold leading-none" style={{ background: 'var(--primary)', color: '#fff' }} title="수량">×{it.quantity}</span>
                             <span className="text-sm opacity-70 whitespace-nowrap">단가 {fmtNum(it.unit_price)}원</span>
                           </div>
                         </div>
