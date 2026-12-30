@@ -1,3 +1,5 @@
+import { shouldReduceMotion } from '@/lib/appMotion.mjs';
+import JarvisDotSphere from './JarvisDotSphere';
 import { useEffect, useRef, useState } from 'react';
 const VERTEX = `
 attribute vec3 position; attribute float glow;
@@ -116,6 +118,12 @@ export default function MovisCore({
   stateRef.current = state;
   const [fallback, setFallback] = useState(false);
   useEffect(() => {
+    if (fallback) {
+      const target = canvas.current;
+      const retry = () => setFallback(false);
+      target.addEventListener('webglcontextrestored', retry);
+      return () => target.removeEventListener('webglcontextrestored', retry);
+    }
     const el = canvas.current,
       gl = el?.getContext('webgl', {
         alpha: true,
@@ -174,8 +182,8 @@ export default function MovisCore({
       };
     });
     function draw(now = 0) {
-      if (disposed) return;
-      if (visible && !document.hidden && (reducedMotion.matches || now - last > 1000 / 30)) {
+      if (disposed || gl.isContextLost()) return;
+      if (visible && !document.hidden && (shouldReduceMotion() || now - last > 1000 / 30)) {
         const elapsed = Math.min(80, now - last);
         last = now;
         phase += elapsed * (stateRef.current === 'thinking' ? .00165 : .001);
@@ -208,7 +216,7 @@ export default function MovisCore({
           }
         }
       }
-      if (!reducedMotion.matches && visible && !document.hidden) frame = requestAnimationFrame(draw);
+      if (!shouldReduceMotion() && visible && !document.hidden) frame = requestAnimationFrame(draw);
     }
     const restart = () => {
       cancelAnimationFrame(frame);
@@ -243,11 +251,11 @@ export default function MovisCore({
       gl.deleteShader(vs);
       gl.deleteShader(fs);
     };
-  }, []);
+  }, [fallback]);
   return <div className={`movis-core ${compact ? 'is-compact' : ''} state-${state}`} aria-hidden="true">
     <div className="movis-core-halo" /><div className="movis-core-orbit" /><div className="movis-core-axis" />
     <canvas ref={canvas} className={fallback ? 'is-unavailable' : ''} />
-    {fallback && <div className="movis-core-fallback" />}
+    {fallback && <JarvisDotSphere pointCount={compact ? 64 : 460} size={800} mode={state} />}
     <div className="movis-core-heart"><span /><i /></div>
     {!compact && <div className="movis-dial" />}
   </div>;
