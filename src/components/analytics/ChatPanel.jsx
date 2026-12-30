@@ -130,13 +130,20 @@ export default function ChatPanel({
     {dragging && <div className="movis-drop-hint" role="status">여기에 이미지를 놓으세요 · JPG / PNG / WebP · 최대 5MB</div>}
     <div className="movis-workspace-top"><span><i /> OPERATIONS / INTELLIGENCE</span><button onClick={() => setClearConfirm(true)} disabled={isLoading || !populated}><Plus size={15} /> 새 대화</button></div>
     {!populated && <div className="movis-hero">
-      <div className="movis-hero-copy"><span className="movis-eyebrow">YOUR OPERATIONAL INTELLIGENCE</span><h1>판단을 돕고.<br /> 일을 연결하다.</h1><p>매장의 모든 자료를 연결해<br /> 질문의 맥락부터 다음 행동까지.</p><div className="movis-hero-engine"><span className="movis-status-dot" />{connection?.connected ? 'CODEX · ACCOUNT LINKED' : 'LOCAL ENGINE · 연결 대기'}</div></div>
-      <div className="movis-hero-core"><MovisCore state={state} /><div className="movis-core-caption"><span>MOVIS</span><small>INTELLIGENCE SYSTEM / 02</small></div></div>
-      <div className="movis-hero-telemetry"><div className="movis-telemetry-heading">SYSTEM CAPABILITIES<span>01 — 03</span></div>
-        <div className="movis-capability"><span>01</span><div><h3>Context aware</h3><p>대화의 맥락을 이어서 이해</p></div></div>
-        <div className="movis-capability"><span>02</span><div><h3>Connected knowledge</h3><p>상품 · 주문 · 매입 · 이미지</p></div></div>
-        <div className="movis-capability"><span>03</span><div><h3>Verified actions</h3><p>근거 점검 후 확인하고 실행</p></div></div>
-        <div className="movis-telemetry-footer"><ShieldCheck size={14} /><span>변경 전 확인 · 구독 사용량 기반</span></div>
+      <div className="movis-hero-copy">
+        <span className="movis-eyebrow">MOVE MOTORS / INTELLIGENCE</span>
+        <h1>무엇을 먼저 <br />확인할까요?</h1>
+        <p>매출부터 재고, 발주까지 <br />매장 자료를 함께 살펴보세요.</p>
+        <div className="movis-hero-engine"><span className="movis-status-dot" />{connection?.connected ? 'CODEX · 계정 연결됨' : 'CODEX · 연결 대기'}</div>
+      </div>
+      <div className="movis-hero-core"><MovisCore state={state} /><div className="movis-core-caption"><span>MOVIS</span><small>OPERATIONS INTELLIGENCE</small></div></div>
+      <div className="movis-hero-telemetry">
+        <div className="movis-telemetry-heading">시스템 상태 <Database size={15} /></div>
+        {[
+          ['AI 연결', connection?.connected ? '연결됨' : '연결 대기'],
+          ['조회한 자료', loaded ? loaded + '개' : '요청 시 조회'],
+          ['작업 승인', '변경 전 확인'],
+        ].map(([label,value]) => <div key={label} className="movis-reading"><span>{label}</span><strong>{value}</strong></div>)}
       </div>
     </div>}
     {populated && <div className="movis-session-strip"><MovisCore compact state={state} /><div><span>{awaitingConfirmation ? '실행 확인 대기' : streamingText ? '답변 작성 중' : isLoading ? 'MOVIS 작업 중' : '대화를 이어가세요'}</span><small>{isLoading ? loadingStep : '맥락을 유지하며 필요한 자료를 다시 확인합니다.'}</small></div><div className="movis-session-data"><Database size={13} />{loaded ? `${loaded}개 자료 연결` : '요청 시 자료 확인'}</div></div>}

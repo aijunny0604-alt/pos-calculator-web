@@ -1,57 +1,111 @@
 import { useEffect, useRef, useState } from 'react';
 const VERTEX = `
 attribute vec3 position; attribute float glow;
-uniform float time; uniform float group; uniform float aspect; uniform float pixelRatio; uniform float energy;
+uniform float time; uniform mediump float group; uniform float aspect; uniform float pixelRatio; uniform float energy;
 varying float light; varying float depth;
 mat3 rx(float a){float c=cos(a),s=sin(a);return mat3(1.,0.,0.,0.,c,s,0.,-s,c);}
 mat3 ry(float a){float c=cos(a),s=sin(a);return mat3(c,0.,-s,0.,1.,0.,s,0.,c);}
 mat3 rz(float a){float c=cos(a),s=sin(a);return mat3(c,s,0.,-s,c,0.,0.,0.,1.);}
 void main(){
  vec3 p=position;
- if(group<.5) p=ry(time*.12)*rx(.27)*p;
- else p=ry(group*.61+time*.08)*rx(.55+group*.45)*rz(time*(.07+group*.025))*p;
- float z=4.4-p.z; float zoom=2.6/z;
+ if(group < .5) {
+   float pulse=sin(p.y*13.+time*1.6+sin(p.x*8.))*cos(p.z*10.-time);
+   p*=1.+pulse*(.026+.022*energy);
+   p=rx(.34*sin(time*.28))*ry(time*.22)*p;
+ } else if(group<3.5) {
+   float tilt=1.32+.14*sin(time*.28+group);
+   float roll=(group-2.)*.46+.13*sin(time*.23);
+   p=rz(roll)*rx(tilt)*rz(time*(group==2.?-.21:.15))*p;
+ } else {
+   p=ry(time*.48)*rx(.6+sin(time*.3)*.35)*p;
+ }
+ float zoom=2.56/(4.4-p.z);
  gl_Position=vec4(p.x*zoom/aspect,p.y*zoom,0.,1.);
- depth=clamp((p.z+2.)/4.,.15,1.); light=glow*(.5+depth*.5);
- gl_PointSize=(1.3+glow*2.3+energy)*pixelRatio*zoom;
+ float radius=length(p);
+ float limb=1.-abs(p.z)/max(.01,radius);
+ float scan=pow(max(0.,cos(p.y*6.-time*2.)),16.);
+ depth=smoothstep(-1.2,1.2,p.z);
+ light=glow*(.18+depth*.86+scan*.38);
+ if(group<.5) light*=.65+1.9*pow(limb,3.);
+ if(group>3.5) light*=1.2+energy;
+ if(group>.5 && group<3.5 && p.z<0.) light*=smoothstep(.36,.56,length(gl_Position.xy));
+ gl_PointSize=(1.8+glow*2.4+energy)*pixelRatio*zoom;
 }`;
-const FRAGMENT = `precision mediump float; varying float light; varying float depth; uniform float points; uniform vec3 tint;
-void main(){float a=light;if(points>.5){float r=length(gl_PointCoord-.5)*2.;a*=1.-smoothstep(.15,1.,r);}gl_FragColor=vec4(tint*(.65+depth*.5),a);}`;
-function sphere() {
-  const a = [];
-  for (let i = 0; i < 1300; i++) {
-    const y = 1 - 2 * i / 1299,
-      r = Math.sqrt(1 - y * y),
-      p = i * 2.399963;
-    a.push(Math.cos(p) * r * .85, y * .85, Math.sin(p) * r * .85, .25 + i % 7 / 10);
+const FRAGMENT = `precision mediump float;
+varying float light;
+varying float depth;
+uniform float points;
+uniform vec3 tint;
+uniform mediump float group;
+void main(){
+ float a=light;
+ if(points>.5){
+   float r=length(gl_PointCoord-.5)*2.;
+   a*=1.-smoothstep(.05,1.,r);
+ }
+ vec3 color=mix(tint*vec3(.3,.42,.93),tint,depth);
+ if(group>3.5) color=mix(vec3(1.,.33,.045),vec3(1.,.87,.42),depth);
+ gl_FragColor=vec4(color,a);
+}`;
+
+const TAU = Math.PI * 2;
+function pointShell(count) {
+  const vertices = [];
+  for (let i=0; i<count; i++) {
+    const y=1-2*(i+.5)/count;
+    const radius=Math.sqrt(1-y*y);
+    const angle=i*2.399963;
+    const size=i%13===0 ? .93 : .25+(i%7)*.047;
+    vertices.push(.89*radius*Math.cos(angle), .89*y, .89*radius*Math.sin(angle),size);
   }
-  return a;
+  return vertices;
 }
-function ring(radius, ticks = false) {
-  const a = [];
-  for (let i = 0; i < 240; i++) {
-    const t = i / 240 * Math.PI * 2,
-      n = (i + 1) / 240 * Math.PI * 2;
-    if (ticks) {
-      if (i % 3) continue;
-      for (const r of [radius, radius + (i % 15 === 0 ? .105 : .04)]) a.push(Math.cos(t) * r, Math.sin(t) * r, 0, .6);
-    } else {
-      if (i % 60 > 49) continue;
-      a.push(Math.cos(t) * radius, Math.sin(t) * radius, 0, .45, Math.cos(n) * radius, Math.sin(n) * radius, 0, .45);
+
+// Each strand is a continuous loop on a rippled spherical surface.
+function filaments(count, inner) {
+  const vertices=[];
+  const steps=144;
+  for(let i=0;i<count;i++){
+    const angle=i*2.399963;
+    const tilt=Math.acos(1-2*(i+.5)/count);
+    for(let j=0;j<=steps;j++){
+      const t=TAU*j/steps;
+      const radius=inner ? .31+.052*Math.sin(5*t+angle) : .88+.032*Math.sin(t*3+angle);
+      const x=radius*Math.cos(t);
+      const y=radius*Math.sin(t);
+      const brightness=(inner ? .18:.078)*(.8+.65*Math.sin(4*t+angle));
+      const vertex=[x*Math.cos(angle)-y*Math.cos(tilt)*Math.sin(angle),
+        y*Math.sin(tilt),x*Math.sin(angle)+y*Math.cos(tilt)*Math.cos(angle),brightness];
+      if(j>0) vertices.push(...vertex);
+      if(j<steps) vertices.push(...vertex);
     }
   }
-  return a;
+  return vertices;
 }
-function lattice() {
-  const a = [];
-  for (let j = 1; j < 12; j++) {
-    const y = Math.cos(j * Math.PI / 12) * .87,
-      r = Math.sin(j * Math.PI / 12) * .87;
-    for (let i = 0; i < 64; i++) {
-      for (const t of [i / 64 * 2 * Math.PI, (i + 1) / 64 * 2 * Math.PI]) a.push(Math.cos(t) * r, y, Math.sin(t) * r, .12);
+
+function orbit(radius) {
+  const vertices=[];
+  const steps=480;
+  for(let i=0;i<steps;i++){
+    const t=TAU*i/steps;
+    const next=TAU*(i+1)/steps;
+    const point=(r,a,brightness)=>vertices.push(r*Math.cos(a),r*Math.sin(a),0,brightness);
+    for(const offset of [0,.031,.096]){
+      if(offset && i%80>52) continue;
+      const intensity=offset ? .26:.72;
+      point(radius+offset,t,intensity);
+      point(radius+offset,next,intensity);
+    }
+    if(i%2===0){
+      point(radius+.037,t,.65);
+      point(radius+(i%20===0 ? .135:.077),t,.5);
+    }
+    if(i%120<14){
+      point(radius-.024,t,.95);
+      point(radius,t,.95);
     }
   }
-  return a;
+  return vertices;
 }
 export default function MovisCore({
   state = 'standby',
@@ -72,10 +126,11 @@ export default function MovisCore({
       setFallback(true);
       return;
     }
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
     let frame,
       visible = true,
       disposed = false,
-      last = 0;
+      last = 0, phase = 0;
     const compile = (type, src) => {
       const s = gl.createShader(type);
       gl.shaderSource(s, src);
@@ -102,20 +157,13 @@ export default function MovisCore({
     const p = gl.getAttribLocation(program, 'position'),
       g = gl.getAttribLocation(program, 'glow');
     const u = Object.fromEntries(['time', 'group', 'aspect', 'pixelRatio', 'energy', 'points', 'tint'].map(k => [k, gl.getUniformLocation(program, k)]));
-    const groups = [{
-      a: sphere(),
-      group: 0,
-      points: true
-    }, {
-      a: lattice(),
-      group: 0
-    }, ...[1.05, 1.24, 1.44].flatMap((r, i) => [{
-      a: ring(r),
-      group: i + 1
-    }, {
-      a: ring(r, true),
-      group: i + 1
-    }])].map(item => {
+    const small = compact || window.innerWidth < 600;
+    const groups = [
+      { a: pointShell(small ? 2600 : 10500), group: 0, points: true },
+      { a: filaments(small ? 22 : 65, false), group: 0 },
+      { a: filaments(small ? 18 : 42, true), group: 4 },
+      ...[1.07, 1.32, 1.47].map((radius, i) => ({a: orbit(radius), group:i+1})),
+    ].map(item => {
       const b = gl.createBuffer();
       gl.bindBuffer(gl.ARRAY_BUFFER, b);
       gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(item.a), gl.STATIC_DRAW);
@@ -127,8 +175,10 @@ export default function MovisCore({
     });
     function draw(now = 0) {
       if (disposed) return;
-      if (visible && !document.hidden && (now - last > 1000 / 30)) {
+      if (visible && !document.hidden && (reducedMotion.matches || now - last > 1000 / 30)) {
+        const elapsed = Math.min(80, now - last);
         last = now;
+        phase += elapsed * (stateRef.current === 'thinking' ? .00165 : .001);
         const dpr = Math.min(devicePixelRatio || 1, 1.75),
           w = Math.round(el.clientWidth * dpr),
           h = Math.round(el.clientHeight * dpr);
@@ -141,11 +191,11 @@ export default function MovisCore({
           gl.clear(gl.COLOR_BUFFER_BIT);
           const busy = stateRef.current === 'thinking',
             review = stateRef.current === 'review';
-          gl.uniform1f(u.time, now / 1000 * (busy ? 1.65 : 1));
+          gl.uniform1f(u.time, phase);
           gl.uniform1f(u.aspect, w / h);
           gl.uniform1f(u.pixelRatio, dpr);
           gl.uniform1f(u.energy, busy ? .8 : 0);
-          gl.uniform3f(u.tint, review ? .95 : .2, review ? .66 : .84, review ? .3 : 1.);
+          gl.uniform3f(u.tint, review ? .95 : .16, review ? .66 : .87, review ? .3 : 1.);
           for (const item of groups) {
             gl.bindBuffer(gl.ARRAY_BUFFER, item.b);
             gl.enableVertexAttribArray(p);
@@ -158,7 +208,7 @@ export default function MovisCore({
           }
         }
       }
-      if (visible && !document.hidden) frame = requestAnimationFrame(draw);
+      if (!reducedMotion.matches && visible && !document.hidden) frame = requestAnimationFrame(draw);
     }
     const restart = () => {
       cancelAnimationFrame(frame);
@@ -177,9 +227,11 @@ export default function MovisCore({
       setFallback(true);
       cancelAnimationFrame(frame);
     };
+    reducedMotion.addEventListener('change', restart);
     el.addEventListener('webglcontextlost', lost);
     restart();
     return () => {
+      reducedMotion.removeEventListener('change', restart);
       disposed = true;
       cancelAnimationFrame(frame);
       observer.disconnect();
@@ -197,6 +249,6 @@ export default function MovisCore({
     <canvas ref={canvas} className={fallback ? 'is-unavailable' : ''} />
     {fallback && <div className="movis-core-fallback" />}
     <div className="movis-core-heart"><span /><i /></div>
-    <span className="movis-core-mark mark-top">M / V — 02</span>
+    {!compact && <div className="movis-dial" />}
   </div>;
 }

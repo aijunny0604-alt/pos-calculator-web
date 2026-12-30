@@ -115,3 +115,77 @@
  .movis-v2 .movis-live-answer {max-width:100%;padding:18px 16px}
  .movis-v2 .has-conversation .movis-composer-wrap {padding-top:12px}
 }
+
+/* MOVIS 업무 화면 */
+.movis-workspace {
+  --signal: #65e3fb;
+  background: radial-gradient(ellipse at 50% 34%, #0b2b41 0%, transparent 55%), linear-gradient(140deg,#07101e,#040912 72%);
+}
+.movis-workspace.chat-state-review { --signal: #ffd18a; }
+.movis-workspace.chat-state-responding { --signal: #6cf2cf; }
+.movis-workspace .movis-hero-telemetry {
+  padding: 18px; border: 1px solid #79d6ff2b; border-radius: 16px;
+  background: linear-gradient(135deg,#10304978,#08142399);
+  box-shadow: inset 0 1px #ffffff0c,0 16px 40px #01071133;
+}
+.movis-workspace .movis-telemetry-heading { color: var(--signal); font-size: 12px; letter-spacing: .05em; margin-bottom: 10px; }
+.movis-reading { display:flex; justify-content:space-between; padding:13px 0; gap:6px; font-size:13px; color:#9ab6c9; border-top:1px solid #8ccfe81c; }
+.movis-reading strong {color:#e2f6ff; font-weight:600}
+.movis-workspace .movis-hero h1 {letter-spacing:-.05em; line-height:1.23; color:#eaf8ff}
+.movis-workspace .movis-hero-core {
+  background-image: linear-gradient(#83cef00c 1px,transparent 1px),linear-gradient(90deg,#83cef00c 1px,transparent 1px);
+  background-size:32px 32px;
+}
+.movis-dial { position:absolute; inset:10%; pointer-events:none; border-radius:50%;
+ background:repeating-conic-gradient(#76e5ff83 0 .35deg, transparent .35deg 3deg);
+ mask:radial-gradient(closest-side,transparent 96%,black 97%); }
+.movis-dial::after { content:''; position:absolute; inset:0; background:conic-gradient(transparent 65%,#a9faff 75%,transparent 75.2%);animation:movis-revolve 12s linear infinite; }
+@keyframes movis-revolve { to {transform:rotate(360deg)} }
+.movis-workspace .movis-task-grid button {background:linear-gradient(120deg,#10283c,#091524);border:1px solid #97dcff2b; border-radius:15px}
+.movis-workspace .movis-task-grid button:hover {border-color:var(--signal);box-shadow:0 6px 22px #009cd320}
+.movis-workspace .movis-composer {border:1px solid #69cfe353;box-shadow:inset 0 1px #ffffff0d,0 12px 38px #0005}
+.movis-workspace .movis-session-strip {position:relative;background:linear-gradient(90deg,#0d2338,#06101c); border-bottom:1px solid #75dcff28}
+.movis-workspace:is(.chat-state-thinking,.chat-state-responding) .movis-session-strip::after {
+ content:''; position:absolute; bottom:0; left:0; width:100%; height:2px;
+ background:linear-gradient(90deg,transparent 30%,var(--signal),transparent 70%) 0 0/200% 100%;
+ animation:movis-sweep 2.5s ease-in-out infinite alternate;
+}
+@keyframes movis-sweep {to{background-position:100% 0}}
+@media(prefers-reduced-motion:reduce) {
+ .movis-dial::after,.movis-workspace .movis-session-strip::after {animation:none!important}
+}
+
+
+@media(max-width:540px) {
+  .movis-workspace .movis-hero-core {margin-top:6px}
+  .movis-workspace .movis-task-grid button>span {font-size:11px;word-break:keep-all}
+  .movis-workspace .movis-task-grid strong {font-size:13px}
+  .movis-workspace .movis-hero-copy>p {font-size:12px;word-break:keep-all}
+  .movis-workspace:not(.has-conversation) .movis-hero {margin-block:auto}
+  .movis-workspace:not(.has-conversation) .movis-composer-wrap {margin-top:0}
+}
+
+.movis-hero-core .movis-core-halo {
+  inset: 0;
+  background: radial-gradient(circle, #ff9c432b 0%, #09244440 17%, #082b5880 24%, #16d2ff44 26%, #1689fb22 30%, transparent 56%);
+}
+.movis-hero-core .movis-core-heart {
+  inset: 32%;
+  background: radial-gradient(circle,#fff 0%,#fff4d8 4%,#ffcc6399 12%,#ff6b192e 36%,transparent 70%);
+  box-shadow: none;
+}
+.movis-hero-core .movis-core-heart span {
+  inset: 34%; border-radius: 50%; border-color: #fffac9a6;
+  box-shadow: 0 0 28px #ffa73785,inset 0 0 15px #ffc259;
+}
+.movis-hero-core .movis-core-heart i {
+  left: -60%; right: -60%;
+  background: linear-gradient(90deg,transparent,#ffbd6c44,#fff8d5,#ffbd6c44,transparent);
+  box-shadow: 0 0 9px #ffb23b5c;
+}
+.movis-hero-core .movis-core canvas { filter: drop-shadow(0 0 4px #39baff65); }
+.movis-hero-core .movis-dial {opacity:.62;}
+.movis-hero-core .movis-core-orbit {display:none}
+.movis-workspace .movis-hero-core {background-image:none}
+
+.movis-hero-core :is(.movis-dial,.movis-core-axis) { clip-path: polygon(0 0,100% 0,100% 100%,72% 100%,72% 84%,28% 84%,28% 100%,0 100%); }

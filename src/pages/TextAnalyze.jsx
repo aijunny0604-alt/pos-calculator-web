@@ -1,3 +1,4 @@
+import { parseOrderResponse, readOrderLine, checkOrderMatch, expandOrderLines } from '@/lib/orderRecognition';
 import ViewportModal from '@/components/ui/ViewportModal';
 import { useState, useEffect, useRef } from 'react';
 import {
@@ -510,7 +511,7 @@ ${aiLearningData.slice(0, 50).map(l =>
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
                 contents: [{ parts: [{ text: prompt }] }],
-                generationConfig: { temperature: 0.1, maxOutputTokens: 8192 },
+                generationConfig: { temperature: 0.1, maxOutputTokens: 8192, responseMimeType: 'application/json' },
               }),
             }
           );
@@ -570,15 +571,7 @@ ${aiLearningData.slice(0, 50).map(l =>
       aiText = parsedJson?.candidates?.[0]?.content?.parts?.[0]?.text || '';
     }
 
-    let jsonStr = aiText;
-    const jsonMatch = aiText.match(/```json\s*([\s\S]*?)\s*```/) || aiText.match(/\[[\s\S]*?\]/);
-    if (jsonMatch) jsonStr = jsonMatch[1] || jsonMatch[0];
-    jsonStr = jsonStr.replace(/,\s*]/g, ']').replace(/,\s*}/g, '}').replace(/[\x00-\x1F]/g, ' ').trim();
-    try { return JSON.parse(jsonStr); } catch {
-      const arrayMatch = jsonStr.match(/\[[\s\S]*\]/);
-      if (arrayMatch) { try { return JSON.parse(arrayMatch[0].replace(/,\s*]/g, ']')); } catch { /* ignore */ } }
-      throw new Error('AI 응답을 파싱할 수 없습니다. 다시 시도해주세요.');
-    }
+    return parseOrderResponse(aiText);
   };
 
   const cleanSearchText = (text) => {
@@ -616,9 +609,21 @@ ${aiLearningData.slice(0, 50).map(l =>
     setSearchingIndex(null);
     setAiError('');
 
+    const lines = expandOrderLines(inputText);
+    const structured = lines.filter(line => line.query).map(line => {
+      const item = checkOrderMatch({ originalText: line.originalText, quantity: line.quantity }, products);
+      return { ...item, originalText: line.originalText, searchText: line.query };
+    });
+    const remaining = lines.filter(line => !line.query).map(line => line.originalText);
+    if (!remaining.length) {
+      setAnalyzedItems(structured);
+      if (!structured.length) setAiError('제품 규격과 수량을 함께 입력해 주세요.');
+      setIsAnalyzing(false);
+      return;
+    }
     if (useAI && geminiApiKey) {
       try {
-        const aiResults = await analyzeWithGemini(inputText);
+        const aiResults = await analyzeWithGemini(remaining.join('\n'));
 
         // 학습 데이터 기반 매칭 함수
         const findFromLearning = (text) => {
@@ -644,7 +649,7 @@ ${aiLearningData.slice(0, 50).map(l =>
         };
 
         const findProduct = (name) => {
-          if (!name) return null;
+          if (!name?.trim()) return null;
           // Strip price info if AI included it
           const clean = name.replace(/\s*\([\d,]+원?\)\s*$/, '').trim();
           // 0. 학습 데이터 우선 매칭
@@ -729,16 +734,17 @@ ${aiLearningData.slice(0, 50).map(l =>
           return {
             originalText: item.originalText,
             searchText: item.originalText,
-            quantity: item.quantity || 1,
+            quantity: item.quantity ?? 1,
+            catalogExact: !!matchedProduct && matchedProduct.name.trim().toLowerCase() === item.matchedProduct?.trim().toLowerCase(),
             matchedProduct,
             alternatives: alternativeProducts.slice(0, 3),
-            confidence: item.confidence || (matchedProduct ? 'high' : 'low'),
+            confidence: item.confidence || 'low',
             score: matchedProduct ? 100 : 0,
             selected: !!matchedProduct,
             aiMatched: true,
           };
         });
-        setAnalyzedItems(results);
+        setAnalyzedItems([...structured, ...results.map(item => checkOrderMatch(item, products))]);
         setIsAnalyzing(false);
         return;
       } catch (error) {
@@ -747,26 +753,11 @@ ${aiLearningData.slice(0, 50).map(l =>
     }
 
     // Fallback: pattern matching
-    const lines = inputText.split('\n').filter(line => line.trim());
     const results = [];
-    lines.forEach(line => {
+    remaining.forEach(line => {
       const cleanLine = line.trim();
       if (!cleanLine) return;
-      const qtyPatterns = [/(\d+)\s*개/, /(\d+)\s*세트/, /(\d+)\s*set/i, /(\d+)\s*ea/i, /(\d+)\s*pcs/i, /(\d+)\s*본/, /(\d+)\s*장/, /(\d+)\s*박스/, /(\d+)\s*box/i, /[x×*]\s*(\d+)/i, /(\d+)\s*$/];
-      let quantity = 1;
-      let searchText = cleanLine;
-      for (const pattern of qtyPatterns) {
-        const match = cleanLine.match(pattern);
-        if (match) {
-          const qty = parseInt(match[1]);
-          if (qty > 0 && qty <= 9999 && !/파이|mm|cm|m|인치|inch|A|B/i.test(match[0])) {
-            quantity = qty;
-            searchText = cleanLine.replace(pattern, '').trim();
-            break;
-          }
-        }
-      }
-      searchText = searchText.replace(/[,.\-_\/\\()[\]{}]/g, ' ').replace(/\s+/g, ' ').trim();
+      const { query: searchText, quantity = 1 } = readOrderLine(cleanLine, products);
       if (!searchText) return;
 
       // 학습 데이터 우선 매칭 (패턴 매칭 모드)
@@ -775,11 +766,7 @@ ${aiLearningData.slice(0, 50).map(l =>
         if (!normalized) return null;
         const exact = aiLearningData.find(l => l.normalized_text === normalized);
         if (exact) return products.find(p => p.id === exact.product_id) || null;
-        const partial = aiLearningData.find(l => {
-          const ln = l.normalized_text;
-          return (normalized.includes(ln) || ln.includes(normalized)) && Math.abs(ln.length - normalized.length) <= 3;
-        });
-        return partial ? products.find(p => p.id === partial.product_id) || null : null;
+        return null;
       })() : null;
 
       if (learnedFallback) {
@@ -795,7 +782,7 @@ ${aiLearningData.slice(0, 50).map(l =>
       results.push({ originalText: cleanLine, searchText, quantity, matchedProduct: bestScore >= 15 ? bestMatch : null, score: bestScore, selected: bestScore >= 15 });
     });
 
-    setAnalyzedItems(results);
+    setAnalyzedItems([...structured, ...results.map(item => checkOrderMatch(item, products))]);
     setIsAnalyzing(false);
   };
 
@@ -826,7 +813,7 @@ ${aiLearningData.slice(0, 50).map(l =>
   const [showReasonInput, setShowReasonInput] = useState(null); // index
 
   const selectProduct = (index, product) => {
-    setAnalyzedItems(prev => prev.map((item, i) => i === index ? { ...item, matchedProduct: product, selected: true, score: 100, userCorrected: true } : item));
+    setAnalyzedItems(prev => prev.map((item, i) => i === index ? { ...item, matchedProduct: product, selected: true, score: 100, confidence: "high", userCorrected: true } : item));
     setSearchingIndex(null);
     setSearchQuery('');
     setCorrectionReason('');
@@ -906,6 +893,7 @@ ${aiLearningData.slice(0, 50).map(l =>
     ? searchProductChoices(productSearchQuery, products, { limit: 10 })
     : [];
 
+  const pendingReview = analyzedItems.filter(item => !item.selected && item.reviewReason).length;
   const selectedCount = analyzedItems.filter(item => item.selected && item.matchedProduct).length;
   const searchResults = getSearchResults();
 
@@ -1164,7 +1152,7 @@ ${aiLearningData.slice(0, 50).map(l =>
                 <Package className="w-4 h-4" style={{ color: 'var(--primary)' }} />
                 분석 결과
                 <span className="text-xs font-normal" style={{ color: 'var(--muted-foreground)' }}>
-                  {analyzedItems.length}건
+                  {analyzedItems.length}종 · 총 {analyzedItems.reduce((sum,item) => sum + Number(item.quantity), 0)}개
                 </span>
               </h3>
               {selectedCount > 0 && (
@@ -1176,10 +1164,13 @@ ${aiLearningData.slice(0, 50).map(l =>
 
             {/* Result cards - clean minimal design */}
             <div className="space-y-1.5">
+              {pendingReview > 0 && <div role="status" className="rounded-xl px-3 py-2 text-sm font-semibold bg-amber-100 text-amber-950">
+                확인 필요 {pendingReview}건 · 선택한 상품만 장바구니에 담깁니다.
+              </div>}
               {analyzedItems.map((item, index) => {
                 const cf = item.confidence;
                 const confColor = cf === 'high' ? 'var(--success)' : cf === 'medium' ? 'var(--warning)' : 'var(--destructive)';
-                const confLabel = cf === 'high' ? '확실' : cf === 'medium' ? '추측' : '불확실';
+                const confLabel = item.reviewReason && !item.userCorrected ? item.reviewReason : cf === 'high' ? '확실' : cf === 'medium' ? '추측' : '불확실';
                 const priceColor = priceType === 'wholesale' ? 'var(--primary)' : 'var(--destructive)';
                 return (
                 <div
