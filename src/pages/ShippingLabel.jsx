@@ -625,7 +625,7 @@ export default function ShippingLabel({ orders = [], customers = [], savedCarts 
     const worksheet = workbook.addWorksheet('택배 송장');
     const headerHeight = 55, colHeaderHeight = 45, dataHeight = 60, addrHeight = 50;
     Object.assign(worksheet.pageSetup, {
-      paperSize: 9, orientation: 'landscape', horizontalCentered: true,
+      paperSize: 9, orientation: 'landscape', horizontalCentered: true, verticalCentered: true,
       fitToPage: true, fitToWidth: 1, fitToHeight: 1,
       margins: { left: 0.3, right: 0.3, top: 0.35, bottom: 0.35, header: 0.15, footer: 0.15 },
     });
