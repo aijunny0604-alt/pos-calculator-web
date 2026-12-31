@@ -3,12 +3,13 @@ import { useState, useRef, useEffect } from 'react';
 import { Package, Users, Settings, X, Check, AlertTriangle, Trash2, DollarSign, Wallet, PackageX, Truck, Undo2 } from 'lucide-react';
 import ChatPanel from '@/components/analytics/ChatPanel';
 import JarvisHeader from '@/components/analytics/JarvisHeader';
-import OrderConfirmEditable from '@/components/analytics/OrderConfirmEditable';
+import RegistrationDialog from '@/components/analytics/RegistrationDialog';
 import '@/components/analytics/ai-analytics.css';
 import '@/components/analytics/movis-v2.css';
+import '@/components/analytics/movis-work.css';
 import MovisConnection from '@/components/analytics/MovisConnection';
 import MovisBoot from '@/components/analytics/MovisBoot';
-import { checkActionBeforeCommit } from '@/lib/movisActionGuard';
+import { capturePreconditions, checkActionBeforeCommit } from '@/lib/movisActionGuard';
 import useAIAnalystChat from '@/hooks/useAIAnalystChat';
 
 // 🧠 AI 학습 저장 전 개인정보 마스킹 + 길이 제한 (Codex 확장)
@@ -89,6 +90,12 @@ export default function AIAnalytics({
         showToast?.(`${page} 페이지로 이동`, 'success');
       } catch {/* noop */}
     }
+  });
+  const [draft, setDraft] = useState(null);
+  const registration = draft || chat.pendingActions[0];
+  const startRegistration = action => setDraft({
+    id: 'manual-' + Date.now(), action, warnings: [],
+    params: action === 'saveOrder' ? {items: [], customerName: '', needsConfirmation: true} : {name: '', category: '', wholesale: '', retail: '', stock: 0}
   });
   const [executing, setExecuting] = useState(false);
   const wasLoading = useRef(false);
@@ -184,6 +191,11 @@ export default function AIAnalytics({
     executingRef.current = true;
     setExecuting(true);
     try {
+      if (pending.action === 'saveOrder') {
+        const original = pending.preconditions || [];
+        const checks = capturePreconditions(pending, {products, customers});
+        pending = {...pending, preconditions: [...original, ...checks.filter(c => !original.some(o => o.table === c.table && String(o.id) === String(c.id)))]};
+      }
       await checkActionBeforeCommit(pending);
       committedActions.current.add(pending.id);
       if (pending.action === 'storeReorder') {
@@ -620,7 +632,8 @@ export default function AIAnalytics({
     } finally {
       executingRef.current = false;
       setExecuting(false);
-      chat.resolvePendingAction(pending.id);
+      if (draft) setDraft(null);
+      else chat.resolvePendingAction(pending.id);
     }
   };
   const handleCancelAction = pending => {
@@ -755,12 +768,16 @@ export default function AIAnalytics({
       <div className="flex-1 min-h-0 relative" style={{
         zIndex: 5
       }}>
-        <ChatPanel active={isActive} messages={chat.messages} onSend={chat.send} isLoading={chat.isLoading} loadingStep={chat.loadingStep} loadingSteps={chat.loadingSteps} onClear={chat.clear} onCancel={chat.cancel} onSendImage={chat.sendImage} onCertRegister={handleCertRegister} customers={customers} disabled={chat.pendingActions.length > 0} streamingText={chat.streamingText} connection={connection} dataState={chat.dataState} awaitingConfirmation={chat.pendingActions.length > 0} />
+        <ChatPanel onRegister={startRegistration} active={isActive} messages={chat.messages} onSend={chat.send} isLoading={chat.isLoading} loadingStep={chat.loadingStep} loadingSteps={chat.loadingSteps} onClear={chat.clear} onCancel={chat.cancel} onSendImage={chat.sendImage} onCertRegister={handleCertRegister} customers={customers} disabled={chat.pendingActions.length > 0} streamingText={chat.streamingText} connection={connection} dataState={chat.dataState} awaitingConfirmation={chat.pendingActions.length > 0} />
       </div>
 
-      {/* 쓰기 액션 Confirm 모달 — saveOrder는 편집 가능 모달 분기, 나머지는 기존 */}
-      {chat.pendingActions.length > 0 && chat.pendingActions[0].action === 'saveOrder' && <OrderConfirmEditable pending={chat.pendingActions[0]} executing={executing} customers={customers} products={products} onConfirm={handleExecuteAction} onCancel={handleCancelAction} />}
-      {chat.pendingActions.length > 0 && chat.pendingActions[0].action !== 'saveOrder' && (() => {
+      {isActive && registration && ['addProduct','saveOrder'].includes(registration.action) && <RegistrationDialog
+        key={registration.id} pending={registration} products={products} customers={customers}
+        executing={executing} onConfirm={handleExecuteAction}
+        onCancel={() => draft ? setDraft(null) : handleCancelAction(registration)}
+        remaining={draft ? 1 : chat.pendingActions.length}
+        onSkip={() => chat.resolvePendingAction(registration.id)} />}
+      {chat.pendingActions.length > 0 && !['saveOrder','addProduct'].includes(chat.pendingActions[0].action) && (() => {
         const pending = chat.pendingActions[0];
         const titleMap = {
           storeReorder: { title: '스토어 재주문 목록 확인', Icon: Package },
@@ -834,7 +851,7 @@ export default function AIAnalytics({
         return <MotionBackdrop className="motion-modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm" onClick={() => {
           if (!executing) handleCancelAction(pending);
         }}>
-            <div className="motion-modal-panel movis-glass-card max-w-lg sm:max-w-xl w-full p-5 sm:p-7 min-w-0 modal-card-safe" onClick={e => e.stopPropagation()}>
+            <div className="mv-review motion-modal-panel movis-glass-card max-w-lg sm:max-w-xl w-full p-5 sm:p-7 min-w-0 modal-card-safe" onClick={e => e.stopPropagation()}>
               <div className="flex items-center gap-3 mb-5 movis-text-primary">
                 <Icon className="w-6 h-6 sm:w-7 sm:h-7 text-[var(--jarvis-cyan)] flex-shrink-0" />
                 <h3 className="text-xl sm:text-2xl font-bold flex-1 min-w-0">{meta.title}</h3>

@@ -15,10 +15,10 @@ export default function OrderConfirmEditable({
   customers = [],
   products = [],
   onConfirm,
-  onCancel,
+  onCancel, remaining, onSkip,
 }) {
   const initialParams = pending.params;
-  const [editMode, setEditMode] = useState(initialParams.needsConfirmation);
+  const [editMode, setEditMode] = useState(true);
 
   // 편집 가능한 상태
   const [customerId, setCustomerId] = useState(initialParams.customerId || null);
@@ -56,7 +56,8 @@ export default function OrderConfirmEditable({
   const [customerQuery, setCustomerQuery] = useState('');
   const customerSearchResult = useMemo(() => {
     if (!customerQuery.trim()) return null;
-    return matchCustomer(customerQuery, customers, { maxCandidates: 5, threshold: 0.4 });
+    const result = matchCustomer(customerQuery, customers, { maxCandidates: 5, threshold: 0.4 });
+    return result.exact ? {candidates: customers.filter(c => c.name === result.exact.name).map(item => ({item}))} : result;
   }, [customerQuery, customers]);
 
   // 제품 검색 (라인별 dropdown)
@@ -68,13 +69,29 @@ export default function OrderConfirmEditable({
     return names.map((n) => products.find((p) => p.name === n)).filter(Boolean);
   }, [productSearchIdx, productQuery, products]);
 
-  const isCustomerOK = Boolean(customerId) || allowNewCustomer;
+  const [query, search] = useState('');
+  const matches = useMemo(() => {
+    const tokens = query.toLowerCase().trim().split(/\s+/);
+    return query.trim() ? products.filter(p => tokens.every(t => p.name?.toLowerCase().includes(t))).slice(0,8) : [];
+  }, [query, products]);
+  const addLine = p => {
+    const price = Number(p[priceType]) || 0;
+    setItems(rows => {
+      const index = rows.findIndex(row => row.id === p.id && row.price === price && !row.isSurcharge);
+      return index < 0 ? [...rows, {id:p.id, name:p.name, quantity:1, price, wholesale:p.wholesale, retail:p.retail, zeroPrice:!price}]
+        : rows.map((row,i) => i === index ? {...row, quantity:Number(row.quantity)+1} : row);
+    });
+    search('');
+  };
+  const isCustomerOK = Boolean(customerId) || (allowNewCustomer && Boolean(customerName?.trim()));
   // surcharge 라인은 zeroPrice 차단에서 제외 — 일반 제품만 0원 금지
   const hasZeroPrice = items.some((it) => !it.isSurcharge && Number(it.price || 0) <= 0);
   const productItemsCount = items.filter((it) => !it.isSurcharge).length;
-  const canConfirm = isCustomerOK && !hasZeroPrice && productItemsCount > 0;
+  const linesValid = items.every(it => it.id && Number.isSafeInteger(it.quantity) && it.quantity > 0 && Number.isSafeInteger(it.price) && it.price > 0);
 
   const total = items.reduce((acc, it) => acc + Number(it.price || 0) * Number(it.quantity || 0), 0);
+
+  const canConfirm = linesValid && Number.isSafeInteger(total) && isCustomerOK && !hasZeroPrice && productItemsCount > 0;
 
   const pickCustomer = (c) => {
     setCustomerId(c.id);
@@ -101,7 +118,7 @@ export default function OrderConfirmEditable({
   };
 
   const handleConfirm = () => {
-    if (!canConfirm) return;
+    if (!canConfirm || executing) return;
     onConfirm({
       ...pending,
       params: {
@@ -124,9 +141,9 @@ export default function OrderConfirmEditable({
   const showCandidatesInline = !customerId && initialParams.customerCandidates?.length > 0 && !customerQuery;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/60 p-4 sm:py-10 backdrop-blur-sm overflow-y-auto">
+    <div className="mv-order">
       <div
-        className="movis-glass-card w-full max-w-3xl p-5 sm:p-7 my-6 sm:my-10 min-w-0 flex flex-col"
+        className="movis-glass-card w-full max-w-3xl p-5 sm:p-7  min-w-0 flex flex-col"
         style={{
           background: 'rgba(10, 25, 41, 0.96)',
           maxHeight: 'calc(100dvh - 80px)', // 모바일/PC 모두 위아래 40px gap 보장
@@ -147,7 +164,7 @@ export default function OrderConfirmEditable({
               border: '1px solid rgba(0,212,255,0.4)',
             }}
           >
-            <Edit3 className="w-4 h-4" />{editMode ? '수정 중' : '수정'}
+            <Edit3 className="w-4 h-4" />{editMode ? '미리보기' : '수정'}
           </button>
         </div>
 
@@ -179,16 +196,16 @@ export default function OrderConfirmEditable({
               {customerId ? (
                 <div className="text-base flex items-center gap-2" style={{ color: '#00ff88' }}>
                   ✓ {customerName} {customerPhone && <span className="text-sm opacity-70">· {customerPhone}</span>}
-                  <button onClick={() => { setCustomerId(null); setAllowNewCustomer(false); }} className="ml-auto text-sm opacity-70 hover:opacity-100">변경</button>
+                  <button onClick={() => { setCustomerPhone(''); setCustomerAddress(''); setCustomerId(null); setAllowNewCustomer(false); }} className="ml-auto text-sm opacity-70 hover:opacity-100">변경</button>
                 </div>
               ) : allowNewCustomer ? (
                 <div className="text-base flex items-center gap-2" style={{ color: '#ffaa00' }}>
-                  ⚠ 신규 등록: "{customerName}"
+                  신규 주문자: "{customerName}"
                   <button onClick={() => setAllowNewCustomer(false)} className="ml-auto text-sm opacity-70 hover:opacity-100">취소</button>
                 </div>
               ) : (
                 <div className="text-base" style={{ color: '#ff4d6d' }}>
-                  ❌ "{initialParams.customerName}" 매칭 안 됨 — 후보를 선택하거나 신규 등록
+                  {initialParams.customerName ? '거래처를 확인해 주세요' : '거래처를 검색해 선택하세요'}
                 </div>
               )}
 
@@ -243,11 +260,12 @@ export default function OrderConfirmEditable({
 
                   {/* 신규 등록 버튼 */}
                   <button
-                    onClick={() => { setCustomerName(customerQuery || initialParams.customerName); setAllowNewCustomer(true); }}
+                    disabled={!(customerQuery.trim() || initialParams.customerName?.trim()) || customers.some(c => c.name === (customerQuery.trim() || initialParams.customerName))}
+                    onClick={() => { setCustomerName((customerQuery.trim() || initialParams.customerName || "").trim()); if (customerQuery.trim() && customerQuery.trim() !== initialParams.customerName) { setCustomerPhone(''); setCustomerAddress(''); } setAllowNewCustomer(true); }}
                     className="w-full px-3 py-2 rounded-lg text-sm flex items-center justify-center gap-1.5"
                     style={{ background: 'rgba(255,170,0,0.1)', border: '1px solid rgba(255,170,0,0.3)', color: '#ffaa00' }}
                   >
-                    <UserPlus className="w-4 h-4" />신규 거래처로 등록: "{customerQuery || initialParams.customerName}"
+                    <UserPlus className="w-4 h-4" />이 이름으로 주문: "{customerQuery.trim() || initialParams.customerName}"
                   </button>
                 </>
               )}
@@ -260,14 +278,20 @@ export default function OrderConfirmEditable({
           <div className="flex items-center justify-between mb-3">
             <div className="text-xs font-mono uppercase tracking-wider" style={{ color: 'var(--jarvis-text-muted)' }}>주문 항목 ({items.length})</div>
             <div className="text-sm font-mono" style={{ color: 'var(--jarvis-text-muted)' }}>
-              {priceType === 'retail' ? '소비자가' : '도매가'}
+              {editMode && !productItemsCount ? <select aria-label="주문 가격" value={priceType} onChange={e=>setPriceType(e.target.value)}><option value="wholesale">도매가</option><option value="retail">소비자가</option></select> : priceType === 'retail' ? '소비자가' : '도매가'}
             </div>
           </div>
+          {editMode && <div className="mv-find">
+            <input placeholder="제품명·규격 검색 후 추가" value={query} onChange={e => search(e.target.value)} />
+            {query.trim() && <div>{matches.length ? matches.map(p => <button key={p.id} onClick={() => addLine(p)}>
+              <span>{p.name}</span><b>{fmtNum(p[priceType])}원 ＋</b>
+            </button>) : '일치하는 제품이 없습니다.'}</div>}
+          </div>}
           <div className="space-y-3">
             {items.map((it, idx) => (
               <div key={idx} className="text-sm">
                 <div className="flex items-center gap-2">
-                  <div className="flex-1 min-w-0 truncate text-base" style={{ color: it.isSurcharge ? '#4dffff' : (it.zeroPrice ? '#ff4d6d' : '#e8f4fd') }}>
+                  <div className="flex-1 min-w-0 break-words text-base" style={{ color: it.isSurcharge ? '#4dffff' : (it.zeroPrice ? '#ff4d6d' : '#e8f4fd') }}>
                     {it.isSurcharge && <span className="mr-1">💸</span>}
                     {!it.isSurcharge && it.autoMatched && <span className="text-amber-400 mr-1">🔄</span>}
                     {!it.isSurcharge && it.zeroPrice && <span className="text-rose-400 mr-1">⚠️</span>}
@@ -285,11 +309,11 @@ export default function OrderConfirmEditable({
                   )}
                 </div>
                 {editMode ? (
-                  <div className="flex items-center gap-2 mt-2">
+                  <div className="mv-line">
                     <span className="text-xs opacity-70 w-10">수량</span>
                     <input
                       type="number" min="1"
-                      value={it.quantity}
+                      aria-label="수량" onFocus={e=>e.target.select()} value={it.quantity}
                       onChange={(e) => setItems((prev) => prev.map((x, i) => i === idx ? { ...x, quantity: Math.max(1, parseInt(e.target.value || '1', 10)) } : x))}
                       className="w-20 px-2 py-1.5 rounded-lg text-sm font-mono"
                       style={{ background: 'rgba(0,0,0,0.3)', border: '1px solid rgba(0,212,255,0.3)', color: '#e8f4fd' }}
@@ -297,14 +321,14 @@ export default function OrderConfirmEditable({
                     <span className="text-xs opacity-70 ml-3 w-10">단가</span>
                     <input
                       type="number" min="0"
-                      value={it.price}
+                      aria-label="단가" onFocus={e=>e.target.select()} value={it.price}
                       onChange={(e) => setItems((prev) => prev.map((x, i) => i === idx ? { ...x, price: Math.max(0, parseInt(e.target.value || '0', 10)), zeroPrice: Math.max(0, parseInt(e.target.value || '0', 10)) <= 0 } : x))}
                       className="w-28 px-2 py-1.5 rounded-lg text-sm font-mono"
                       style={{ background: 'rgba(0,0,0,0.3)', border: it.zeroPrice ? '1px solid rgba(255,77,109,0.5)' : '1px solid rgba(0,212,255,0.3)', color: it.zeroPrice ? '#ff4d6d' : '#e8f4fd' }}
                     />
                     <span className="text-sm opacity-80 ml-auto" style={{ color: '#4dffff' }}>= {fmtNum(it.price * it.quantity)}원</span>
                     <button
-                      onClick={() => setItems((prev) => prev.filter((_, i) => i !== idx))}
+                      onClick={() => { setProductSearchIdx(null); setItems(prev => prev.filter((_,i) => i !== idx)); }}
                       className="text-rose-400 opacity-80 hover:opacity-100 text-xs px-2 py-0.5 rounded"
                       style={{ background: 'rgba(255,77,109,0.1)' }}
                     >제거</button>
@@ -363,22 +387,18 @@ export default function OrderConfirmEditable({
               </div>
             ))}
           </div>
-          <div className="mt-3 pt-3 border-t border-cyan-400/15 flex items-center justify-between">
-            <span className="text-sm opacity-80">합계 (VAT 포함)</span>
-            <span className="font-bold text-xl" style={{ color: '#4dffff' }}>{fmtNum(total)}원</span>
-          </div>
         </div>
 
         {/* === 추가 비용 (택배비/퀵비/수수료) — 수정 모드에서 추가 가능 === */}
         {editMode && (
-          <div className="mb-4 p-4 rounded-lg" style={{ background: 'rgba(15,26,45,0.5)', border: '1px solid rgba(0,212,255,0.2)' }}>
-            <div className="flex items-center gap-2 mb-3">
+          <details className="mb-4 p-4 rounded-lg" style={{ background: 'rgba(15,26,45,0.5)', border: '1px solid rgba(0,212,255,0.2)' }}>
+            <summary className="flex items-center gap-2 cursor-pointer">
               <Truck className="w-4 h-4" style={{ color: '#4dffff' }} />
               <span className="text-xs font-mono uppercase tracking-wider" style={{ color: 'var(--jarvis-text-muted)' }}>추가 비용 (택배비/퀵비/수수료)</span>
-            </div>
+            <span className="ml-auto">＋</span></summary>
 
             {/* Preset 빠른 추가 */}
-            <div className="flex flex-wrap gap-2 mb-3">
+            <div className="flex flex-wrap gap-2 my-3">
               {quickPresets.map((preset) => (
                 <button
                   key={preset.id}
@@ -428,19 +448,19 @@ export default function OrderConfirmEditable({
             <div className="text-xs opacity-60 mt-2">
               💡 추가된 비용은 위 [주문 항목] 목록에 합쳐져 합계에 자동 포함됩니다. 재고는 차감되지 않아요.
             </div>
-          </div>
+          </details>
         )}
 
         {/* === 추가 지시사항 (자연어 메모) === */}
         {editMode && (
           <div className="mb-4">
             <label className="text-xs font-mono uppercase tracking-wider flex items-center gap-1.5 mb-2" style={{ color: 'var(--jarvis-text-muted)' }}>
-              <MessageSquare className="w-3.5 h-3.5" />추가 지시사항 / 메모
+              <MessageSquare className="w-3.5 h-3.5" />주문 메모
             </label>
             <textarea
               value={memo || ''}
               onChange={(e) => setMemo(e.target.value)}
-              rows={3}
+              rows={2}
               placeholder="예: 오토심슨 사장님이 자스바라 76-100으로 변경 요청, 배송은 화요일..."
               className="w-full px-3 py-2 rounded-lg text-sm"
               style={{ background: 'rgba(0,0,0,0.3)', border: '1px solid rgba(0,212,255,0.3)', color: '#e8f4fd' }}
@@ -454,14 +474,16 @@ export default function OrderConfirmEditable({
         {/* 안내 (스크롤 밖, 항상 보임) */}
         {!canConfirm && (
           <div className="text-sm mt-3 mb-2 px-3 py-2 rounded-lg" style={{ background: 'rgba(255,77,109,0.1)', color: '#ff4d6d', border: '1px solid rgba(255,77,109,0.3)' }}>
-            {!isCustomerOK && '⚠ 거래처를 확정해주세요. '}
+            {!isCustomerOK && '거래처를 선택하세요. '}
             {hasZeroPrice && '⚠ 단가 0원 항목이 있어요. '}
-            {items.length === 0 && '⚠ 항목이 없습니다.'}
+            {productItemsCount === 0 && '제품을 추가하세요.'}
+            {!hasZeroPrice && (!linesValid || !Number.isSafeInteger(total)) && '제품 선택과 수량, 금액을 확인하세요.'}
           </div>
         )}
 
+        <div className="mv-total"><span>{isCustomerOK ? customerName : '거래처 미선택'} · 제품 {items.reduce((n,i) => n + (i.isSurcharge ? 0 : Number(i.quantity)),0)}개<br/><small>부가세 포함 합계</small></span><strong>{fmtNum(total)}원</strong></div>
         {/* 액션 버튼 (스크롤 밖, 고정) */}
-        <div className="flex gap-2 mt-4 pt-3" style={{ borderTop: canConfirm ? 'none' : '1px solid rgba(0,212,255,0.15)' }}>
+        <div className="flex gap-2 mt-2 pt-1" style={{ borderTop: canConfirm ? 'none' : '1px solid rgba(0,212,255,0.15)' }}>
           <button
             onClick={handleConfirm}
             disabled={executing || !canConfirm}
@@ -469,7 +491,7 @@ export default function OrderConfirmEditable({
             style={{ background: canConfirm ? 'var(--jarvis-cyan)' : 'rgba(126,156,184,0.3)', color: '#050b18' }}
           >
             <Check className="w-5 h-5" />
-            {executing ? '실행 중...' : canConfirm ? '✅ 실행' : '확정 필요'}
+            {executing ? '실행 중...' : canConfirm ? '주문 등록' : '입력 확인'}
           </button>
           <button
             onClick={() => onCancel(pending)}
@@ -477,13 +499,11 @@ export default function OrderConfirmEditable({
             className="px-5 py-3 rounded-lg border border-cyan-400/20 hover:bg-cyan-500/10 disabled:opacity-50 text-base"
             style={{ color: '#e8f4fd' }}
           >
-            취소
+            {remaining > 1 ? '전체 취소' : '취소'}
           </button>
+          {remaining > 1 && <button disabled={executing} onClick={onSkip}>건너뛰기</button>}
         </div>
 
-        <div className="text-xs opacity-60 mt-3 text-center">
-          💡 우측 상단 [수정] 버튼을 누르면 거래처/제품/수량/단가/메모를 직접 편집할 수 있어요.
-        </div>
       </div>
     </div>
   );

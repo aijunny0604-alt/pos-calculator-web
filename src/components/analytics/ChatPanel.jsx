@@ -1,6 +1,6 @@
 import './movis-chat-motion.css';
 import { useEffect, useRef, useState } from 'react';
-import { ArrowUp, Paperclip, Square, ArrowUpRight, Plus, ShieldCheck, Database, ScanLine, X, ChevronDown } from 'lucide-react';
+import { PackagePlus, ShoppingCart, ArrowUp, Paperclip, Square, ArrowUpRight, Plus, ShieldCheck, Database, ScanLine, X, ChevronDown } from 'lucide-react';
 import MovisCore from './MovisCore';
 import MessageBubble from './MessageBubble';
 import MovisMarkdown from './MovisMarkdown';
@@ -22,7 +22,7 @@ const TASKS = [{
   icon: ShieldCheck
 }];
 export default function ChatPanel({
-  active = true,
+  active = true, onRegister,
   messages = [],
   onSend,
   isLoading,
@@ -146,7 +146,7 @@ export default function ChatPanel({
         ].map(([label,value]) => <div key={label} className="movis-reading"><span>{label}</span><strong>{value}</strong></div>)}
       </div>
     </div>}
-    {populated && <div className="movis-session-strip"><MovisCore compact state={state} /><div><span>{awaitingConfirmation ? '실행 확인 대기' : streamingText ? '답변 작성 중' : isLoading ? 'MOVIS 작업 중' : '대화를 이어가세요'}</span><small>{isLoading ? loadingStep : '맥락을 유지하며 필요한 자료를 다시 확인합니다.'}</small></div><div className="movis-session-data"><Database size={13} />{loaded ? `${loaded}개 자료 연결` : '요청 시 자료 확인'}</div></div>}
+    {populated && <div className="movis-session-strip"><MovisCore compact state={state} /><div><span>{awaitingConfirmation ? '실행 확인 대기' : streamingText ? '답변 작성 중' : isLoading ? 'MOVIS 작업 중' : '대화 중'}</span><small>{isLoading ? loadingStep : '이전 내용을 이어서 질문할 수 있어요.'}</small></div><div className="movis-session-data"><Database size={13} />{loaded ? `${loaded}개 자료 연결` : '요청 시 자료 확인'}</div></div>}
     {!populated && <div className="movis-task-grid">{TASKS.map(({
         label,
         detail,
@@ -170,11 +170,14 @@ export default function ChatPanel({
             e.preventDefault();
             submit();
           }
-        }} placeholder="매장 업무를 편하게 말씀해주세요." rows={2} />
+        }} placeholder="거래처와 주문 품목을 적거나, 궁금한 내용을 물어보세요." rows={2} />
         <div className="movis-composer-toolbar"><div><button onClick={() => file.current?.click()} disabled={disabled || isLoading || reading} aria-label="이미지 첨부" title="이미지 첨부"><Paperclip size={19} /></button><input type="file" accept="image/png,image/jpeg,image/webp" ref={file} hidden onChange={e => {
               attach(e.target.files);
               e.target.value = '';
-            }} /><span>이미지 드롭 · Ctrl+V 붙여넣기</span></div><div><span className="movis-key-hint">Shift + Enter 줄바꿈</span>{isLoading ? <button className="movis-send" onClick={onCancel} aria-label="응답 중지"><Square size={16} /></button> : <button className="movis-send" onClick={submit} disabled={disabled || reading || !text.trim() && !attached} aria-label="전송"><ArrowUp size={21} /></button>}</div></div>
+            }} />{onRegister && <>
+              <button className="mv-quick" disabled={disabled || isLoading || reading} onClick={() => onRegister('saveOrder')}><ShoppingCart size={16}/>주문 등록</button>
+              <button className="mv-quick" disabled={disabled || isLoading || reading} onClick={() => onRegister('addProduct')}><PackagePlus size={16}/>제품 등록</button>
+            </>}<span className="mv-drop">이미지 드롭 · Ctrl+V</span></div><div><span className="movis-key-hint">Shift + Enter 줄바꿈</span>{isLoading ? <button className="movis-send" onClick={onCancel} aria-label="응답 중지"><Square size={16} /></button> : <button className="movis-send" onClick={submit} disabled={disabled || reading || !text.trim() && !attached} aria-label="전송"><ArrowUp size={21} /></button>}</div></div>
       </div><div className="movis-composer-foot"><span><ShieldCheck size={12} /> 변경은 확인 후 적용됩니다</span><span>{latest ? `최근 점검 · ${latest.status === 'checked' ? '조회 조건 확인' : '추가 확인 필요'}` : 'MOVIS · CONNECTED INTELLIGENCE'}</span></div>
     </div>
     <ConfirmDialog isOpen={clearConfirm} title="새 대화를 시작할까요?" message="현재 화면의 대화와 실행 대기를 지우고 새 엔진 대화를 시작합니다. POS 자료는 유지됩니다." confirmText="새 대화" cancelText="취소" onConfirm={() => {
