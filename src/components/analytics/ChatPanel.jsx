@@ -1,10 +1,59 @@
 import './movis-chat-motion.css';
 import { useEffect, useRef, useState } from 'react';
-import { PackagePlus, ShoppingCart, ArrowUp, Paperclip, Square, ArrowUpRight, Plus, ShieldCheck, Database, ScanLine, X, ChevronDown } from 'lucide-react';
+import { Maximize2, Minimize2, PackagePlus, ShoppingCart, ArrowUp, Paperclip, Square, ArrowUpRight, Plus, ShieldCheck, Database, ScanLine, X, ChevronDown } from 'lucide-react';
 import MovisCore from './MovisCore';
 import MessageBubble from './MessageBubble';
 import MovisMarkdown from './MovisMarkdown';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
+function HeroCore({ state, active }) {
+  const dialog = useRef(null);
+  const [zoom, setZoom] = useState(false);
+  useEffect(() => {
+    if (zoom && active) dialog.current.showModal();
+    else dialog.current.close();
+  }, [zoom, active]);
+  return <div className="movis-hero-core">
+    {!zoom && <MovisCore state={state}/>}
+    <div className="movis-core-caption"><span>MOVIS</span><small>OPERATIONS INTELLIGENCE</small></div>
+    <button className="mv-enlarge" aria-label="홀로그램 확대" title="홀로그램 확대" onClick={() => setZoom(true)}><Maximize2 size={18}/></button>
+    <dialog className="mv-full" ref={dialog} aria-label="무비스 홀로그램" onClose={() => setZoom(false)}>
+      {zoom && <MovisCore state={state}/>}
+      <button aria-label="홀로그램 축소" onClick={() => dialog.current.close()}><Minimize2 size={20}/> 축소</button>
+    </dialog>
+  </div>;
+}
+
+// Match the envelope to arriving text, including short pauses at punctuation.
+function ReplyWave({ text }) {
+  const wave = useRef(null);
+  const previous = useRef({length:0, time:0});
+  const running = useRef([]);
+  useEffect(() => () => running.current.forEach(a => a.cancel()), []);
+  useEffect(() => {
+    const now = performance.now();
+    if (now - previous.current.time < 95 && running.current.length) return;
+    const count = Math.max(1,text.length - previous.current.length);
+    const elapsed = previous.current.time ? Math.max(40,now-previous.current.time) : 160;
+    previous.current = {length:text.length,time:now};
+    const pause = /[.,!?。…]\s*$/.test(text);
+    const energy = .45 + Math.min(.55, count * 18 / elapsed);
+    const bars = Array.from(wave.current.children);
+    const start = bars.map(bar => getComputedStyle(bar).transform);
+    running.current.forEach(a => a.cancel());
+    running.current = bars.map((bar,i) => {
+      const height = energy * (.3+.7*Math.abs(Math.sin(i*.68+text.length*.32)));
+      return bar.animate([
+        {transform:start[i]},
+        {transform:'scaleY('+height+')',offset:.24},
+        {transform:'scaleY('+(height*.37)+')',offset:.55},
+        {transform:'scaleY(.1)'}
+      ],{duration:pause ? 260 : 520, easing:'ease-out'});
+    });
+
+  }, [text]);
+  return <div ref={wave} className="mv-reply-wave" aria-hidden="true">{Array.from({length:32},(_,i)=><i key={i}/>)}</div>;
+}
+
 function ThinkingSignal() {
   return <div className="mv-signal" aria-hidden="true">
     <svg viewBox="0 0 100 100" fill="none" stroke="currentColor">
@@ -59,6 +108,7 @@ export default function ChatPanel({
   dataState = {},
   awaitingConfirmation
 }) {
+  const [focusView, setFocusView] = useState(false);
   const [text, setText] = useState(''),
     [clearConfirm, setClearConfirm] = useState(false),
     [showTrace, setShowTrace] = useState(false),
@@ -131,7 +181,7 @@ export default function ChatPanel({
     setAttached(f);
   };
   const hasFiles = e => Array.from(e.dataTransfer?.types || []).includes('Files');
-  return <div className={`movis-workspace ${populated ? 'has-conversation' : ''} ${dragging ? 'is-file-dragging' : ''} chat-state-${state}`} 
+  return <div className={`movis-workspace ${populated ? (focusView ? 'has-conversation mv-focus' : 'has-conversation') : ''} ${dragging ? 'is-file-dragging' : ''} chat-state-${state}`}
     onDragEnter={e => { if (hasFiles(e)) { e.preventDefault(); dragDepth.current++; setDragging(true); } }}
     onDragOver={e => { if (hasFiles(e)) { e.preventDefault(); e.dataTransfer.dropEffect = disabled || isLoading || reading ? 'none' : 'copy'; } }}
     onDragLeave={e => { if (hasFiles(e)) { e.preventDefault(); dragDepth.current = Math.max(0, dragDepth.current - 1); if (!dragDepth.current) setDragging(false); } }}
@@ -148,7 +198,7 @@ export default function ChatPanel({
       }
     }}>
     {dragging && <div className="movis-drop-hint" role="status">여기에 이미지를 놓으세요 · JPG / PNG / WebP · 최대 5MB</div>}
-    <div className="movis-workspace-top"><span><i /> MOVIS / CONSOLE</span><button onClick={() => setClearConfirm(true)} disabled={isLoading || !populated}><Plus size={15} /> 새 대화</button></div>
+    {!populated && <div className="movis-workspace-top"><span><i /> MOVIS / CONSOLE</span><button onClick={() => setClearConfirm(true)} disabled={isLoading || !populated}><Plus size={15} /> 새 대화</button></div>}
     {!populated && <div className="movis-hero">
       <div className="movis-hero-copy">
         <span className="movis-eyebrow">MOVE MOTORS</span>
@@ -156,7 +206,7 @@ export default function ChatPanel({
         <p>매출부터 재고, 발주까지 <br />매장 자료를 함께 살펴보세요.</p>
         <div className="movis-hero-engine"><span className="movis-status-dot" />{connection?.connected ? 'CODEX · 계정 연결됨' : 'CODEX · 연결 대기'}</div>
       </div>
-      <div className="movis-hero-core"><MovisCore state={state} /><div className="movis-core-caption"><span>MOVIS</span><small>OPERATIONS INTELLIGENCE</small></div></div>
+      <HeroCore state={state} active={active}/>
       <div className="movis-hero-telemetry">
         <div className="movis-telemetry-heading">시스템 상태 <Database size={15} /></div>
         {[
@@ -166,7 +216,14 @@ export default function ChatPanel({
         ].map(([label,value]) => <div key={label} className="movis-reading"><span>{label}</span><strong>{value}</strong></div>)}
       </div>
     </div>}
-    {populated && <div className="movis-session-strip"><MovisCore compact state={state} /><div><span>{awaitingConfirmation ? '실행 확인 대기' : streamingText ? '답변 작성 중' : isLoading ? 'MOVIS 작업 중' : '대화 중'}</span><small>{isLoading ? loadingStep : '이전 내용을 이어서 질문할 수 있어요.'}</small></div><div className="movis-session-data"><Database size={13} />{loaded ? `${loaded}개 자료 연결` : '요청 시 자료 확인'}</div></div>}
+    {populated && <div className="movis-session-strip"><MovisCore compact state={state} /><div><span>{awaitingConfirmation ? '실행 확인 대기' : streamingText ? '답변 작성 중' : isLoading ? 'MOVIS 작업 중' : '대화 중'}</span><small>{isLoading ? loadingStep : '이전 내용을 이어서 질문할 수 있어요.'}</small></div>{active && isLoading && streamingText && <ReplyWave text={streamingText}/>}<div className="movis-session-data"><Database size={13} />{loaded ? `${loaded}개 자료 연결` : '요청 시 자료 확인'}</div>
+        <div className="mv-chat-actions">
+          <button aria-label={focusView ? '기본 화면' : '대화 확대'} title={focusView ? '기본 화면' : '대화 확대'} aria-pressed={focusView} onClick={() => setFocusView(v => !v)}>
+            {focusView ? <Minimize2 size={17}/> : <Maximize2 size={17}/>}
+          </button>
+          <button disabled={isLoading} onClick={() => setClearConfirm(true)}><Plus size={15}/>새 대화</button>
+        </div>
+      </div>}
     {!populated && <div className="movis-task-grid">{TASKS.map(({
         label,
         detail,
