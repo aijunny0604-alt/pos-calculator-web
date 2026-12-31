@@ -5,6 +5,26 @@ import MovisCore from './MovisCore';
 import MessageBubble from './MessageBubble';
 import MovisMarkdown from './MovisMarkdown';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
+function ThinkingSignal() {
+  return <div className="mv-signal" aria-hidden="true">
+    <svg viewBox="0 0 100 100" fill="none" stroke="currentColor">
+      <circle cx="50" cy="50" r="46" strokeDasharray="1 4.35" strokeWidth="4" opacity=".55"/>
+      <g className="mv-rotor">
+        <circle cx="50" cy="50" r="40" strokeDasharray="65 9 4 9 18 21" strokeWidth="2"/>
+        <circle cx="90" cy="50" r="3" fill="#fff"/>
+      </g>
+      <g className="mv-rotor mv-reverse">
+        <circle cx="50" cy="50" r="32" strokeDasharray="31 7 6 6" strokeWidth="5" opacity=".8"/>
+        <ellipse cx="50" cy="50" rx="25" ry="9" stroke="#ffd395"/>
+        <ellipse cx="50" cy="50" rx="9" ry="25"/>
+      </g>
+      <circle cx="50" cy="50" r="7" fill="#fff2cf" stroke="#ffbd64" className="mv-pulse"/>
+    </svg>
+    <div className="movis-thinking-bars">{Array.from({length:48},(_,i)=>
+      <i key={i} style={{height: (7+32*Math.sin(i*Math.PI/47)**2*(.5+.5*Math.cos(i*1.7)))+'px',animationDelay: (-i*.085)+'s'}}/>
+    )}</div>
+  </div>;
+}
 const TASKS = [{
   label: '매장 브리핑',
   detail: '지금 확인해야 할 일',
@@ -128,10 +148,10 @@ export default function ChatPanel({
       }
     }}>
     {dragging && <div className="movis-drop-hint" role="status">여기에 이미지를 놓으세요 · JPG / PNG / WebP · 최대 5MB</div>}
-    <div className="movis-workspace-top"><span><i /> OPERATIONS / INTELLIGENCE</span><button onClick={() => setClearConfirm(true)} disabled={isLoading || !populated}><Plus size={15} /> 새 대화</button></div>
+    <div className="movis-workspace-top"><span><i /> MOVIS / CONSOLE</span><button onClick={() => setClearConfirm(true)} disabled={isLoading || !populated}><Plus size={15} /> 새 대화</button></div>
     {!populated && <div className="movis-hero">
       <div className="movis-hero-copy">
-        <span className="movis-eyebrow">MOVE MOTORS / INTELLIGENCE</span>
+        <span className="movis-eyebrow">MOVE MOTORS</span>
         <h1>무엇을 먼저 <br />확인할까요?</h1>
         <p>매출부터 재고, 발주까지 <br />매장 자료를 함께 살펴보세요.</p>
         <div className="movis-hero-engine"><span className="movis-status-dot" />{connection?.connected ? 'CODEX · 계정 연결됨' : 'CODEX · 연결 대기'}</div>
@@ -158,7 +178,7 @@ export default function ChatPanel({
       follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 100;
     }}>
       <div className="movis-conversation-inner">{messages.map((m, i) => <MessageBubble active={active} key={messageKey(m, i)} animateEntrance={!seenMessages.current.has(messageKey(m, i)) && !(wasStreaming.current && m.role === 'assistant' && i === messages.length - 1)} message={m} enableTypewriter={false} customers={customers} onCertRegister={onCertRegister} onFollowUpClick={q => !isLoading && !disabled && onSend?.(q)} userQuery={[...messages.slice(0, i)].reverse().find(x => x.role === 'user')?.content} />)}
-      {isLoading && <div className={`movis-live-answer ${streamingText ? 'is-streaming' : 'is-thinking'}`} aria-busy="true"><div className="movis-live-header"><span className="movis-answer-orbit" aria-hidden="true" /> MOVIS <span className="movis-answer-phase" role="status">{streamingText ? '답변 작성 중' : '생각 정리 중'}</span><button onClick={() => setShowTrace(v => !v)}>{loadingStep}<ChevronDown size={13} /></button></div>{showTrace && <ol className="movis-trace">{loadingSteps.map(s => <li key={s.id} className={s.status}>{s.status === 'done' ? '✓' : '•'} {s.label}</li>)}</ol>}{streamingText ? <div className="movis-stream-content"><MovisMarkdown content={streamingText} compact /><span className="movis-stream-cursor" aria-hidden="true" /></div> : <div className="movis-thinking-bars" aria-hidden="true"><i /><i /><i /><i /><i /></div>}</div>}
+      {isLoading && <div className={`movis-live-answer ${streamingText ? 'is-streaming' : 'is-thinking'}`} aria-busy="true"><div className="movis-live-header"><span className="movis-answer-orbit" aria-hidden="true" /> MOVIS <span className="movis-answer-phase" role="status">{streamingText ? '답변 작성 중' : '생각 정리 중'}</span><button onClick={() => setShowTrace(v => !v)}>{loadingStep}<ChevronDown size={13} /></button></div>{showTrace && <ol className="movis-trace">{loadingSteps.map(s => <li key={s.id} className={s.status}>{s.status === 'done' ? '✓' : '•'} {s.label}</li>)}</ol>}{streamingText ? <div className="movis-stream-content"><MovisMarkdown content={streamingText} compact /><span className="movis-stream-cursor" aria-hidden="true" /></div> : <ThinkingSignal/>}</div>}
       </div>
     </div>}
     <div className="movis-composer-wrap">

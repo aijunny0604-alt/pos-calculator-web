@@ -69,10 +69,13 @@ function ResultContent({ block, preview }) {
   const rows = preview ? block.rows.slice(0, PREVIEW_LIMIT) : block.rows;
 
   if (block.type === 'table') {
+    const numeric = block.headings.map((title, col) =>
+      /금액|단가|수량|매출|재고|잔액|가격|세액|건수|비율|원가/.test(title) ||
+      (rows.length > 0 && rows.every(row => /^[-+₩]?[\d,.]+\s*(원|건|개|%)?$/.test(row[col]?.replaceAll('**','').trim()))));
     return <table>
-      <thead><tr>{block.headings.map((heading, index) => <th scope="col" key={index}><span>{inline(heading)}</span></th>)}</tr></thead>
+      <thead><tr>{block.headings.map((heading, index) => <th className={numeric[index] ? "mv-number" : undefined} scope="col" key={index}><span>{inline(heading)}</span></th>)}</tr></thead>
       <tbody>{rows.map((row, index) => <tr key={index}>
-        {row.map((cell, column) => <td key={column}><span>{inline(cell)}</span></td>)}
+        {row.map((cell, column) => <td className={numeric[column] ? "mv-number" : undefined} key={column}><span>{inline(cell)}</span></td>)}
       </tr>)}</tbody>
     </table>;
   }
